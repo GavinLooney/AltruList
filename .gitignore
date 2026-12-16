@@ -221,3 +221,23 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# ---- AltruList security additions ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials*.json
+service-account*.json
+*.sqlite
+*.sqlite3
+*.db
+data/local/
+logs/
+*.log
+.claude/settings.local.json

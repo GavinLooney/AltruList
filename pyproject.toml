@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "altrulist"
+version = "0.1.0"
+description = "AltruList platform extensions: Truly AI, Letitia AI, admin dashboard, WordPress/Stripe integrations"
+readme = "README.md"
+requires-python = ">=3.11"
+# Runtime deps are intentionally minimal in Phase 1. Heavier ones live in extras
+# and are installed only when the matching feature is actually built.
+dependencies = []
+
+[project.optional-dependencies]
+ai = ["anthropic>=0.40"]            # Truly / Letitia (not needed for mocked dev)
+stripe = ["stripe>=10"]             # Stripe integration (not needed for mocked dev)
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
