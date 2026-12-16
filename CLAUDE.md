@@ -42,7 +42,10 @@ site**, not rebuilding it. Repo: gavinlooney/altrulist.
 - Work phase by phase; stop at the end of the assigned phase.
 
 ## Code layout
-`src/altrulist/{common,truly,letitia,wordpress,stripe_integration,admin}`; tests in `tests/`.
+`src/altrulist/{common,directory,truly,letitia,wordpress,stripe_integration,admin}`; tests in `tests/`.
+`directory` = privacy-minimal snapshot/cache/search; `wordpress.geodir` = read-only public API client.
+Never add email, phone, contact-person, author/user ids or LinkedIn to directory models or caches.
+Truly vendor facts must be rendered from the snapshot by code, never by the model (see docs/DECISIONS.md #13).
 All live/paid/outbound actions must go through `altrulist.common.safety` gates (fail closed;
 emergency shutdown overrides everything). Secrets must never appear in `repr()`.
 
@@ -52,4 +55,5 @@ ignored when `ALTRULIST_ENV=production`. Production secrets come from the secret
 ## Commands (Windows; Python via `py` launcher)
 - Setup: `py -m venv .venv; .\.venv\Scripts\python -m pip install -e ".[dev]"`
 - Test: `.\.venv\Scripts\python -m pytest`
+- Truly demo: `.\.venv\Scripts\python -m altrulist.truly` (mock AI; add `--cache-only` to avoid network)
 - Lint: `.\.venv\Scripts\python -m ruff check .`

@@ -54,8 +54,9 @@ Legend: **VERIFIED** = observed directly. **INFERRED** = reasonable reading of e
 - **Conclusion:** the public API is sufficient for Truly's directory search with no WordPress
   admin access and no new plugin. With only 47 listings, a full snapshot is tiny.
 
-## 2. Security / privacy observations (report to owner; no action taken)
-1. **Contact emails are public through the API** for all 47 listings (and possibly on pages).
+## 2. Security / privacy observations (details and remediation: docs/SECURITY_FINDINGS.md)
+1. **Contact emails are public through the API** for all 47 listings (and also appear as a
+   `mailto:` link on the public listing page, checked on one listing).
    Anyone can bulk-harvest them. Decide whether that is intended. Truly must not surface vendor
    emails in chat unless the owner approves.
 2. **`/wp-json/wp/v2/users` is public** and lists 49 users (display names, slugs, profile URLs).

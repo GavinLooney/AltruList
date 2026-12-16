@@ -1,25 +1,42 @@
-# Roadmap
+# Roadmap (revised after Phase 3A planning)
 
-Each phase needs owner review before the next begins. No live connection, deploy, payment, email,
-or paid API call happens without explicit authorization.
+Each phase needs owner review before the next begins. No live-system change, deploy, payment,
+email, or paid API call happens without explicit authorization.
 
-- **Phase 1 – Foundation (done):** structure, safety gates, mocks, tests, docs, `.env` loading.
-- **Phase 2 – Discovery (read-only):** inventory the WordPress site (listing data model, free vs.
-  paid features, Stripe plugin/integration, existing prices/subscribers) from a staging copy or
-  owner-provided exports. Finalize docs/ASSUMPTIONS.md.
-- **Phase 3 – Subscriptions:** Stripe test-mode only: $5/mo price, $50/yr with $60 strikethrough and
-  17% savings messaging; migration plan that preserves existing subscribers; staging rollout.
-- **Phase 4 – Truly MVP:** read-only directory client, Anthropic backend with cost caps and
-  caching, grounded answers, conversation memory, web widget on staging.
-- **Phase 5 – Admin dashboard:** authenticated; health, usage, API cost, agent toggles, logs.
-- **Phase 6 – Letitia (research only):** internal assistant covering two tracks: vendor acquisition
-  and nonprofit customer acquisition. Prospect DB with type, source URLs, dedupe, qualification;
-  drafts only, no sending. Personalization uses only sourced facts; no invented relationships.
-- **Phase 7 – Letitia outreach:** approval queue, CAN-SPAM compliance, unsubscribe, suppression,
-  duplicate prevention, send limits, kill switch. Messages go out only through Chris Looney's
-  designated business email account with his approved name, address and signature; replies return
-  to his inbox. Connecting the account and sending require explicit owner authorization.
-- **Phase 8 – Truly extras:** voice, mobile polish, registration/subscription assistance.
-- **Phase 9 – Mobile app:** React Native/Expo evaluation, then directory search, profiles, Truly,
-  account management (watch app-store payment rules for subscriptions).
-- **Phase 10 – Production rollout:** scheduled cloud operation, monitoring, backups, go-live review.
+**Sequencing principle:** Truly depends only on the *public* directory API, so it proceeds now.
+Subscription work depends on unresolved WordPress/Stripe admin answers (see
+docs/PHASE2_ACCESS_REQUESTS.md) and runs on a separate, unblocked-when-ready track.
+
+- **Phase 1 - Foundation (done).**
+- **Phase 2 - Public discovery (done).** docs/DISCOVERY.md, ARCHITECTURE.md, SECURITY_FINDINGS.md.
+- **Phase 3A - Truly directory search foundation (done, awaiting review).** Read-only public
+  GeoDirectory client (pagination, dedupe, timeouts, retries, 10 s rate limit), privacy-minimal
+  snapshot cache, relevance search (categories, names, descriptions, locations, synonyms), empty-
+  category and no-result handling, grounded response design, mock AI backend, CLI demo, tests.
+- **Phase 3B - Truly conversation and live model.** Multi-turn context, follow-up questions,
+  clarifying questions, Anthropic backend behind the paid-API gate (spend cap, prompt caching,
+  small model, token budget) **only after explicit authorization**, evaluation set of sample
+  nonprofit requests, usage logging.
+- **Phase 3C - Truly service and widget.** Small authenticated-by-design HTTP API serving Truly,
+  scheduled directory refresh, JS chat widget for Elementor, tested on WP Engine **staging**
+  before any production embed. Optional voice input/output after text is solid.
+- **Phase 4 - Admin dashboard (v1).** Authenticated; Truly usage, API cost, system health,
+  agent logs, enable/disable and emergency shutdown. Letitia and revenue panels added as those
+  data sources come online.
+- **Phase 5 - Subscriptions (blocked until owner answers).** Needs the price decision
+  ($49 vs $50), free-vs-paid feature list, billing-code export, Stripe read access. Then: Stripe
+  test-mode $5 monthly Price, annual price kept, existing subscribers untouched, staging rollout,
+  webhook review (SF-4) first.
+- **Phase 6 - Letitia research (drafts only).** Internal assistant; two tracks: vendor
+  acquisition and nonprofit customer acquisition. Prospect DB, dedupe (including against existing
+  listings), source URLs for every fact, qualification, personalised drafts. No sending.
+- **Phase 7 - Letitia outreach (explicit authorization required).** Human approval queue,
+  unsubscribe, suppression, duplicate prevention, sending limits, emergency shutdown, CAN-SPAM.
+  All mail goes only through Chris Looney's designated business account with his approved name,
+  address and signature; replies return to his inbox. No connection until authorized.
+- **Phase 8 - Mobile app.** Expo/React Native evaluation, then search, profiles, Truly, accounts.
+  Vendor subscriptions stay on the website unless store rules are reviewed.
+- **Phase 9 - Production rollout.** Scheduled cloud operation, monitoring, backups, go-live review.
+
+## Owner-driven security track (parallel, not blocking Truly)
+Remediate SF-1 to SF-5 in docs/SECURITY_FINDINGS.md on staging first. SF-4 blocks Phase 5.

@@ -17,13 +17,6 @@ from altrulist.letitia import (
     check_can_send,
 )
 from altrulist.stripe_integration import ANNUAL, MONTHLY, MockBillingClient
-from altrulist.truly import MockLLM, Truly
-from altrulist.wordpress import Listing, MockDirectoryClient
-
-LISTINGS = [
-    Listing("1", "Example Web Co", "Web Design", "Ohio", "Websites for nonprofits", "https://x/1"),
-    Listing("2", "Sample Legal LLC", "Legal", "Texas", "Nonprofit legal help", "https://x/2"),
-]
 
 
 def test_defaults_are_safe():
@@ -70,14 +63,6 @@ def test_mock_checkout_rejects_unknown_plan():
     assert MockBillingClient().create_checkout_session("annual", "a@b.c").startswith("mock://")
     with pytest.raises(ValueError):
         MockBillingClient().create_checkout_session("bogus", "a@b.c")
-
-
-def test_truly_only_recommends_directory_listings():
-    t = Truly(MockDirectoryClient(LISTINGS), MockLLM())
-    r = t.ask("legal help")
-    assert [i.name for i in r.listings] == ["Sample Legal LLC"]
-    assert "Sample Legal LLC" in r.text and len(t.history) == 2
-    assert "couldn't find" in Truly(MockDirectoryClient([]), MockLLM()).ask("zzz").text
 
 
 SEND_ENV = {
