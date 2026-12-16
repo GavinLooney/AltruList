@@ -78,3 +78,44 @@ def check_can_send(
         raise SafetyError("Prospect already contacted (duplicate outreach blocked).")
     if prospect.status is not ProspectStatus.APPROVED or not prospect.approved_by:
         raise SafetyError("Human approval is required before sending.")
+
+
+def recruitment_priorities(
+    demand_rows: list[dict[str, object]],
+    category_counts: dict[str, int],
+    *,
+    min_demand: int = 1,
+) -> list[dict[str, object]]:
+    """Rank vendor-recruitment targets from Truly's anonymous unmet-demand aggregates.
+
+    Inputs are aggregates only (no user text or identities). ``demand_rows`` is
+    ``EventLog.demand_priorities()``; ``category_counts`` is the directory's providers per
+    category. A category with no providers weighs most; "out_of_area" demand points to a
+    region where local vendors are missing. Output feeds Letitia's *vendor acquisition* track
+    (prospect research only; contacting anyone still requires human approval).
+    """
+    by_cat: dict[str, dict[str, object]] = {}
+    for row in demand_rows:
+        cat = str(row["category"])
+        n = int(row["count"])  # type: ignore[call-overload]
+        if cat == "unclassified" or n < min_demand:
+            continue
+        entry = by_cat.setdefault(cat, {"category": cat, "demand": 0, "regions": {}, "reasons": {}})
+        entry["demand"] = int(entry["demand"]) + n  # type: ignore[call-overload]
+        region = str(row.get("region", "unspecified"))
+        regions: dict[str, int] = entry["regions"]  # type: ignore[assignment]
+        regions[region] = regions.get(region, 0) + n
+        reasons: dict[str, int] = entry["reasons"]  # type: ignore[assignment]
+        reasons[str(row["reason"])] = reasons.get(str(row["reason"]), 0) + n
+    out = []
+    for cat, e in by_cat.items():
+        providers = category_counts.get(cat, 0)
+        gap = 3.0 if providers == 0 else 2.0 if providers == 1 else 1.0
+        regions = e["regions"]  # type: ignore[assignment]
+        out.append({
+            "category": cat, "unmet_demand": e["demand"], "current_providers": providers,
+            "priority_score": round(int(e["demand"]) * gap, 2),  # type: ignore[call-overload]
+            "top_regions": sorted(regions, key=lambda r: -regions[r])[:3],  # type: ignore[index]
+            "reasons": e["reasons"], "track": "vendor_acquisition",
+        })
+    return sorted(out, key=lambda r: (-float(r["priority_score"]), str(r["category"])))  # type: ignore[arg-type]

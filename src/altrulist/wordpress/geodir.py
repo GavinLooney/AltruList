@@ -32,7 +32,9 @@ MAX_RESPONSE_BYTES = 5_000_000
 
 # Whitelists: nothing else is requested from the API.
 LISTING_FIELDS = ("id", "title", "link", "status", "content", "post_category", "city",
-                  "region", "country", "service_area", "website", "modified")
+                  "region", "country", "service_area", "website", "modified",
+                  "rating", "rating_count")
+MAX_DETAIL_CHARS = 1500
 CATEGORY_FIELDS = ("id", "name", "slug")
 
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -101,7 +103,20 @@ def _plain(value: Any) -> str:
     return "" if v.strip().lower() == "private address" else v
 
 
-def listing_from_api(raw: dict[str, Any]) -> Listing | None:
+def category_info_key(category_name: str) -> str:
+    """GeoDirectory stores per-category vendor text in ``category_info_<name>`` (max 50 chars)."""
+    return ("category_info_" + re.sub(r"[^a-z0-9]+", "_", category_name.lower()).strip("_"))[:50]
+
+
+def _num(value: Any, kind: type) -> Any:
+    try:
+        return kind(float(value))
+    except (TypeError, ValueError):
+        return kind(0)
+
+
+def listing_from_api(raw: dict[str, Any],
+                     detail_keys: dict[str, str] | None = None) -> Listing | None:
     """Whitelist-convert one API row. Returns None for unpublished/unusable rows."""
     try:
         lid = int(raw["id"])
@@ -120,6 +135,12 @@ def listing_from_api(raw: dict[str, Any]) -> Listing | None:
     sa = raw.get("service_area")
     if isinstance(sa, list):
         sa = ", ".join(str(x) for x in sa)
+    details = []
+    for key, cat in (detail_keys or {}).items():
+        v = raw.get(key)
+        text = clean_text(v)[:MAX_DETAIL_CHARS] if isinstance(v, str) else ""
+        if text and text.lower() != "none":
+            details.append((cat, text))
     return Listing(
         id=lid, name=name, url=_plain(raw.get("link")),
         description=clean_text(_rendered(raw.get("content"))),
@@ -127,6 +148,8 @@ def listing_from_api(raw: dict[str, Any]) -> Listing | None:
         city=_plain(raw.get("city")), region=_plain(raw.get("region")),
         country=_plain(raw.get("country")), service_area=_plain(sa),
         website=_plain(raw.get("website")), modified=_plain(raw.get("modified")),
+        service_details=tuple(details),
+        rating=_num(raw.get("rating"), float), rating_count=_num(raw.get("rating_count"), int),
     )
 
 
@@ -232,14 +255,17 @@ class GeoDirClient:
         return out
 
     # ---- public API ------------------------------------------------------------------
-    def fetch_listings(self) -> list[Listing]:
-        return self._fetch_all("geodir/v2/listings", LISTING_FIELDS, listing_from_api)
+    def fetch_listings(self, categories: list[Category] | None = None) -> list[Listing]:
+        """``categories`` (if given) adds the vendor-written per-category specialty fields."""
+        keys = {category_info_key(c.name): c.name for c in categories or []}
+        return self._fetch_all("geodir/v2/listings", LISTING_FIELDS + tuple(keys),
+                               lambda r: listing_from_api(r, keys))
 
     def fetch_categories(self) -> list[Category]:
         return self._fetch_all("geodir/v2/listings/categories", CATEGORY_FIELDS,
                                category_from_api)
 
     def fetch_snapshot(self) -> Snapshot:
-        listings = self.fetch_listings()
         categories = self.fetch_categories()
+        listings = self.fetch_listings(categories)
         return Snapshot(tuple(listings), tuple(categories), time.time(), source=self.base_url)

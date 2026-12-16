@@ -19,9 +19,9 @@ def test_fresh_cache_is_used_without_network(snapshot, tmp_path):
 def test_stale_cache_triggers_refresh_and_saves(snapshot, tmp_path):
     cache = SnapshotCache(tmp_path / "c.json", ttl_seconds=10)
     cache.save(snapshot)
-    fresh = Snapshot(snapshot.listings[:2], snapshot.categories, snapshot.fetched_at + 999)
+    fresh = Snapshot(snapshot.listings[:6], snapshot.categories, snapshot.fetched_at + 999)
     r = load_directory(cache, lambda: fresh, now=snapshot.fetched_at + 500)
-    assert r.source == "live" and len(cache.load().listings) == 2
+    assert r.source == "live" and len(cache.load().listings) == 6
 
 
 def test_api_down_falls_back_to_stale_cache(snapshot, tmp_path):

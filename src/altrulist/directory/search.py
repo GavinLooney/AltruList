@@ -29,7 +29,8 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
     "lawyer": ("legal",), "attorney": ("legal",), "law": ("legal",),
     "accountant": ("accounting", "tax"), "cpa": ("accounting", "tax", "audit"),
     "audit": ("auditors",), "payroll": ("human resources", "finance"),
-    "web": ("website",), "site": ("website",), "wordpress": ("website",),
+    "web": ("website",), "site": ("website",),
+    "website": ("website design and development",), "wordpress": ("website",),
     "logo": ("design",), "brand": ("design", "communications"), "graphic": ("design",),
     "press": ("public relations",), "media": ("public relations", "social media"),
     "pr": ("public relations",), "marketing": ("communications",),
@@ -77,7 +78,7 @@ _STATES = {
 _ABBR_BY_NAME = {v: k.lower() for k, v in _STATES.items()}
 
 GENERIC_CATEGORY_WORDS = frozenset({"servic", "consult"})  # stems of filler words in names
-W_CATEGORY, W_NAME, W_DESC = 3.0, 2.5, 1.0
+W_CATEGORY, W_NAME, W_DESC, W_SPEC = 3.0, 2.5, 1.0, 1.5
 EXPANSION_WEIGHT = 0.6
 CATEGORY_PHRASE_BONUS = 4.0
 OUT_OF_AREA_FACTOR = 0.6
@@ -140,6 +141,7 @@ class _Doc:
     cat_tokens: set[str]
     name_tokens: set[str]
     desc_tf: Counter[str]
+    spec_tf: Counter[str]
     places: set[str]  # lower-case city / region / abbreviation / service-area items
     nationwide: bool
 
@@ -151,7 +153,7 @@ class DirectoryIndex:
         n = len(self._docs)
         df: Counter[str] = Counter()
         for d in self._docs:
-            df.update(d.cat_tokens | d.name_tokens | set(d.desc_tf))
+            df.update(d.cat_tokens | d.name_tokens | set(d.desc_tf) | set(d.spec_tf))
         self._idf = {t: math.log(1 + n / (1 + c)) for t, c in df.items()}
         self._n = n
         counts: Counter[str] = Counter()
@@ -187,6 +189,7 @@ class DirectoryIndex:
             cat_tokens={t for c in x.categories for t in tokenize(c)},
             name_tokens=set(tokenize(x.name)),
             desc_tf=Counter(tokenize(x.description)),
+            spec_tf=Counter(tokenize(" ".join(t for _, t in x.service_details))),
             places={p for p in places if p},
             nationwide=nationwide,
         )
@@ -204,7 +207,7 @@ class DirectoryIndex:
                     continue
                 phrase = " ".join(words[i:i + n])
                 known = phrase in self._place_vocab or phrase in _STATES.values()
-                if known and not (n == 1 and phrase in STOPWORDS):
+                if known and len(phrase) > 2 and not (n == 1 and phrase in STOPWORDS):
                     found.append(phrase)
                     used[i:i + n] = [True] * n
         # state abbreviations: UPPERCASE, and following "," / "in" / "near", or at the end
@@ -230,6 +233,46 @@ class DirectoryIndex:
         return "nationwide" if d.nationwide else None
 
     # ---- search -----------------------------------------------------------------------
+    def extract_locations(self, query: str) -> tuple[list[str], str]:
+        return self._extract_locations(query)
+
+    @staticmethod
+    def expand(terms: list[str], display: dict[str, str] | None = None) -> dict[str, float]:
+        """Synonym expansion (stem -> weight) using only real directory vocabulary."""
+        out: dict[str, float] = {}
+        for key, targets in SYNONYMS.items():
+            key_toks = tokenize(key)
+            if key_toks and all(t in terms for t in key_toks):
+                for tgt in targets:
+                    for w in _words(tgt):
+                        for t in tokenize(w):
+                            if t not in terms:
+                                out[t] = EXPANSION_WEIGHT
+                                if display is not None:
+                                    display.setdefault(t, w)
+        return out
+
+    def categories_for(self, text: str) -> list[tuple[str, float, bool]]:
+        """Directory categories the text refers to: (name, coverage 0..1, from_original_words).
+
+        Coverage is the share of a category's informative words found among the text's words
+        (or, with lower confidence, their synonyms).
+        """
+        _, rest = self._extract_locations(text)
+        terms = set(tokenize(rest))
+        expanded = terms | set(self.expand(list(terms)))
+        out = []
+        for name, ph in self._cat_phrases.items():
+            info = set(ph) - GENERIC_CATEGORY_WORDS
+            if not info:
+                continue
+            direct = len(info & terms) / len(info)
+            via = len(info & expanded) / len(info)
+            if via >= 0.5:
+                score = direct if direct >= via else max(direct, via * EXPANSION_WEIGHT)
+                out.append((name, round(score, 3), direct >= via))
+        return sorted(out, key=lambda x: (-x[1], x[0]))
+
     def search(self, query: str, limit: int = 5) -> SearchResult:
         if not query.strip() or not tokenize(query):
             return SearchResult(query, "empty_query",
@@ -240,16 +283,7 @@ class DirectoryIndex:
         for w in _words(rest):
             for st in tokenize(w):
                 display.setdefault(st, w)
-        expansions: dict[str, float] = {}
-        for key, targets in SYNONYMS.items():
-            key_toks = tokenize(key)
-            if key_toks and all(t in terms for t in key_toks):
-                for tgt in targets:
-                    for w in _words(tgt):
-                        for t in tokenize(w):
-                            if t not in terms:
-                                expansions[t] = EXPANSION_WEIGHT
-                                display.setdefault(t, w)
+        expansions = self.expand(terms, display)
 
         query_phrase = " ".join(tokenize(rest))
         matches: list[Match] = []
@@ -266,6 +300,8 @@ class DirectoryIndex:
                     s += W_NAME
                 if t in d.desc_tf:
                     s += W_DESC * (1 + math.log(d.desc_tf[t]))
+                if t in d.spec_tf:
+                    s += W_SPEC * (1 + math.log(d.spec_tf[t]))
                 if s:
                     score += qw * idf * s
                     matched.append(t)
@@ -282,8 +318,7 @@ class DirectoryIndex:
                     continue
             if terms and topical:
                 covered = sum(1 for t in terms if t in matched) / len(terms)
-                covered = max(covered, 1.0 if matched_cats else 0.0)
-                score *= 0.5 + 0.5 * covered
+                score *= 0.3 + 0.7 * covered  # matching more of what was asked matters most
             loc = self._location_match(d, places) if places else None
             if places:
                 if not terms:  # location-only query: show vendors in/serving that place

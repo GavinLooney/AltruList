@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+SUPPORTED_SCHEMAS = (1, 2)  # v1 snapshots load with the v2 fields empty
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,12 @@ class Listing:
     service_area: str = ""
     website: str = ""
     modified: str = ""
+    # Vendor-written specialty text per service category (GeoDirectory category_info fields).
+    service_details: tuple[tuple[str, str], ...] = ()
+    # Platform review data (from reviewers, not vendor-written). 0 reviews today.
+    rating: float = 0.0
+    rating_count: int = 0
+    # Deliberately NOT modelled: package_id / featured (paid status), lat/long/street/zip.
 
     @property
     def location(self) -> str:
@@ -43,6 +50,9 @@ class Listing:
             "service_area": self.service_area,
             "website": self.website,
             "modified": self.modified,
+            "service_details": [[c, t] for c, t in self.service_details],
+            "rating": self.rating,
+            "rating_count": self.rating_count,
         }
 
     @classmethod
@@ -60,6 +70,11 @@ class Listing:
             service_area=str(d.get("service_area", "")),
             website=str(d.get("website", "")),
             modified=str(d.get("modified", "")),
+            service_details=tuple(
+                (str(c), str(t)) for c, t in d.get("service_details", ())  # type: ignore[union-attr]
+            ),
+            rating=float(d.get("rating", 0.0) or 0.0),  # type: ignore[arg-type]
+            rating_count=int(d.get("rating_count", 0) or 0),  # type: ignore[arg-type]
         )
 
 
@@ -89,7 +104,7 @@ class Snapshot:
 
     @classmethod
     def from_dict(cls, d: dict[str, object]) -> Snapshot:
-        if d.get("schema_version") != SCHEMA_VERSION:
+        if d.get("schema_version") not in SUPPORTED_SCHEMAS:
             raise ValueError("Unsupported snapshot schema version")
         return cls(
             listings=tuple(Listing.from_dict(x) for x in d["listings"]),  # type: ignore[union-attr]

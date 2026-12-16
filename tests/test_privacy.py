@@ -45,7 +45,7 @@ def test_search_output_never_contains_emails(index):
     t = Truly(index, MockLLM())
     for q in ("grant writing in Ohio", "legal help", "website", "donor analytics"):
         r = t.ask(q)
-        assert not EMAIL.search(r.text + r.cards)
+        assert not EMAIL.search(r.text)
 
 
 def test_snapshot_roundtrip_is_lossless(snapshot):

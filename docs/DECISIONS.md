@@ -38,3 +38,19 @@
     descriptions).
 16. **Location is a soft signal**: in-area vendors are boosted, nationwide vendors slightly,
     out-of-area vendors are shown but labelled. "Private Address" placeholders are treated as empty.
+
+## Phase 3B decisions
+17. **The model never writes vendor-specific text.** Vendor facts, fit explanations, comparisons
+    and quotes are rendered by code from snapshot data; the LLM may only write a short validated
+    generic intro. Final replies pass `audit_reply` (URLs, contacts, names) or fall back to a safe
+    message. Replaces the Phase 3A capitalized-word check.
+18. **Sessions:** 256-bit ids, indistinguishable unknown/expired, idle 30 min, 4 h max, caps on
+    sessions/turns/rate; only structured needs are kept, in memory; `forget()` supported.
+19. **Credibility is separate from matching relevance and from listing status.** Paid fields
+    (package_id/featured) are never ingested. Vendor claims are labelled and never raise it.
+20. **Matching factors are weighted, configurable, and renormalized** when data is missing.
+21. **Sync** diffs by id, logs ids/counts only, keeps the cache when the result looks suspicious.
+22. **Anonymous events** use closed schemas (state-level region only) for Letitia/dashboard.
+23. **Anthropic backend is inert**: requires paid-API gate, model, non-zero budgets and prices.
+24. Site/subscription answers come from `site_facts` only; price shown as $49/yr pending owner
+    confirmation; $5 monthly is not mentioned until verified.

@@ -26,7 +26,35 @@ site**, not rebuilding it. Repo: gavinlooney/altrulist.
   prevention, daily sending limits, emergency shutdown.
 - Do NOT connect to the email account or send any message until the owner explicitly authorizes it.
 
-## Permanent rules
+## Truly — permanent requirements (intelligent matching, not keyword search)
+- Keep the directory in sync with WordPress (system of record): incremental diff of new, updated,
+  approved, inactive and removed vendors; scheduled sync, manual refresh, sync logs, safe fallback
+  to cache when the API is down (guard against suspicious mass removals).
+- Build a structured vendor intelligence profile from existing verified fields (services,
+  specialties, nonprofit experience, geography, credentials, reviews, ratings, pricing info,
+  verification status). Identify, but never assume, extra fields that would help.
+- Matching is explainable and configurable (service relevance, nonprofit experience, reputation,
+  geography, budget, org needs); missing-data factors are excluded, not guessed.
+- Credibility is a separate evidence-based assessment. Paid/featured listing status is never
+  ingested or used; vendor claims never raise credibility.
+- Handle missing, outdated, unverified and conflicting info openly. Never invent credentials,
+  reviews, ratings, pricing or qualifications. Recommendations explain fit, list limitations, and
+  distinguish verified facts from vendor claims.
+- Feedback and analytics are structured, anonymous and privacy-conscious (no session ids/text).
+- Unmet demand and coverage gaps feed Letitia's recruitment priorities.
+- Dashboard shows sync health, vendor verification, matching performance, recommendation quality.
+- Real Anthropic calls stay disabled until authorized; budgets default to 0.
+
+## Letitia — third permanent responsibility: vendor intelligence and data quality
+- Eventually research existing AltruList vendors: find outdated profiles; discover documented
+  credentials, nonprofit experience, specialties, geographic coverage, pricing information and
+  independent reputation evidence.
+- Every finding records source, date, provenance and verification status. Suggested profile
+  updates require human approval. Never fabricate; never automatically overwrite WordPress
+  listings (WordPress stays the system of record).
+- Truly will eventually incorporate approved vendor intelligence into matching and credibility.
+- NOT implemented yet: the research engine is scheduled (see ROADMAP.md).
+
 - Preserve the existing WordPress site, vendor data, SEO, registrations, and payments.
 - NEVER modify production without explicit authorization.
 - NEVER expose credentials in code, logs, GitHub, or chat. Use env vars / secret manager.

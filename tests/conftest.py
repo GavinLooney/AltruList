@@ -13,6 +13,7 @@ from altrulist.wordpress import GeoDirClient, HttpResponse
 
 
 def row(i, title, cats, city="", region="", sa="", desc="", status="publish", **extra):
+    """Raw API row (including the private data the real API leaks and we must never keep)."""
     base = {
         "id": i, "title": {"raw": title, "rendered": title}, "link": f"https://example.test/l/{i}/",
         "status": status, "content": {"raw": desc, "rendered": f"<p>{desc}</p>"},
@@ -25,6 +26,8 @@ def row(i, title, cats, city="", region="", sa="", desc="", status="publish", **
         "author": 52, "_links": {"author": [{"href": "https://example.test/wp-json/wp/v2/users/52"}]},
     }
     base.update(extra)
+    base.setdefault("package_id", "1")
+    base.setdefault("featured", False)
     return base
 
 
@@ -119,3 +122,27 @@ def snapshot(make_client):
 @pytest.fixture
 def index(snapshot):
     return DirectoryIndex(snapshot)
+
+
+TODAY = __import__("datetime").date(2026, 12, 16)
+
+
+@pytest.fixture(scope="session")
+def convo_snapshot():
+    from tests.convo_data import ALL_ROWS, FULL_CATEGORIES
+    s = load_settings({"ALTRULIST_LIVE_INTEGRATIONS": "true"}, dotenv_path=None)
+    clock = FakeClock()
+    api = FakeApi([ALL_ROWS], categories=FULL_CATEGORIES)
+    return GeoDirClient(s, "https://example.test", transport=api, clock=clock.now,
+                        sleep=clock.sleep).fetch_snapshot()
+
+
+@pytest.fixture
+def convo_index(convo_snapshot):
+    return DirectoryIndex(convo_snapshot)
+
+
+@pytest.fixture
+def truly(convo_index):
+    from altrulist.truly import EventLog, Truly
+    return Truly(convo_index, events=EventLog(), today=TODAY)

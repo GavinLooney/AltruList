@@ -13,16 +13,25 @@ docs/PHASE2_ACCESS_REQUESTS.md) and runs on a separate, unblocked-when-ready tra
   GeoDirectory client (pagination, dedupe, timeouts, retries, 10 s rate limit), privacy-minimal
   snapshot cache, relevance search (categories, names, descriptions, locations, synonyms), empty-
   category and no-result handling, grounded response design, mock AI backend, CLI demo, tests.
-- **Phase 3B - Truly conversation and live model.** Multi-turn context, follow-up questions,
-  clarifying questions, Anthropic backend behind the paid-API gate (spend cap, prompt caching,
-  small model, token budget) **only after explicit authorization**, evaluation set of sample
-  nonprofit requests, usage logging.
-- **Phase 3C - Truly service and widget.** Small authenticated-by-design HTTP API serving Truly,
-  scheduled directory refresh, JS chat widget for Elementor, tested on WP Engine **staging**
+- **Phase 3B - Truly conversational intelligence (done, awaiting review).** Multi-turn sessions
+  (isolated, expiring, no raw text kept), rule-based NLU into structured needs, clarifying
+  questions, comparisons, code-rendered grounded replies with reply audit, explainable
+  configurable matching, separate evidence-based credibility, anonymous demand/feedback events,
+  incremental sync with diff/log/fallback, Letitia recruitment-priority hook, dashboard
+  summary, and a **mocked** Anthropic backend behind the paid-API gate with budget guards.
+  Real Anthropic activation remains blocked until the owner authorizes it.
+- **Phase 3C - Truly service and widget (local app built; staging/production embed pending).** Small authenticated-by-design HTTP API serving Truly,
+  scheduled directory sync (deployment needs authorization), JS chat widget for Elementor, tested on WP Engine **staging**
   before any production embed. Optional voice input/output after text is solid.
 - **Phase 4 - Admin dashboard (v1).** Authenticated; Truly usage, API cost, system health,
   agent logs, enable/disable and emergency shutdown. Letitia and revenue panels added as those
   data sources come online.
+- **Phase 4 additions (Truly dashboard controls).** Sync health, vendor verification queue,
+  matching performance, recommendation quality (feedback), Letitia coverage-gap view.
+- **Later Truly intelligence (scheduled).** Owner-added GeoDirectory fields (pricing range,
+  verified credentials, nonprofit experience, years in business, references, budget band,
+  AltruList verification status) feed the vendor profile; evidence-based review/rating data as it
+  appears; tune matching weights from feedback; Letitia ingests demand ranking (Phase 6).
 - **Phase 5 - Subscriptions (blocked until owner answers).** Needs the price decision
   ($49 vs $50), free-vs-paid feature list, billing-code export, Stripe read access. Then: Stripe
   test-mode $5 monthly Price, annual price kept, existing subscribers untouched, staging rollout,
@@ -30,6 +39,12 @@ docs/PHASE2_ACCESS_REQUESTS.md) and runs on a separate, unblocked-when-ready tra
 - **Phase 6 - Letitia research (drafts only).** Internal assistant; two tracks: vendor
   acquisition and nonprofit customer acquisition. Prospect DB, dedupe (including against existing
   listings), source URLs for every fact, qualification, personalised drafts. No sending.
+- **Phase 6b - Letitia vendor intelligence and data quality (third responsibility, not yet
+  built).** Research existing vendors for outdated profiles, documented credentials, nonprofit
+  experience, specialties, geography, pricing and independent reputation evidence. Each finding
+  stores source, date, provenance and verification status; profile updates go to a human
+  approval queue; nothing overwrites WordPress automatically. Approved intelligence then feeds
+  Truly's matching and credibility.
 - **Phase 7 - Letitia outreach (explicit authorization required).** Human approval queue,
   unsubscribe, suppression, duplicate prevention, sending limits, emergency shutdown, CAN-SPAM.
   All mail goes only through Chris Looney's designated business account with his approved name,
