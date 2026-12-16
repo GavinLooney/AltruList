@@ -1,4 +1,7 @@
-# Phase 2 discovery checklist
+﻿# Phase 2 discovery checklist
+
+> Status: public discovery complete (docs/DISCOVERY.md). Remaining owner actions are in
+> docs/PHASE2_ACCESS_REQUESTS.md.
 
 Goal: learn the real architecture, read-only, before building any live connection.
 Prefer a **staging copy** or **exports** over live access. Never paste secrets into chat; share them
@@ -48,3 +51,4 @@ through a password manager or put them in your local `.env` yourself.
 - [ ] Is staging available, or should we create one?
 - [ ] Who is Phase 2's point of contact for each system above?
 - [ ] Confirm the Phase 2 scope remains read-only.
+
