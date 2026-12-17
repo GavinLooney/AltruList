@@ -27,12 +27,11 @@ t = Truly(DirectoryIndex(SnapshotCache("data/local/directory_snapshot.json").loa
           max_llm_calls_per_session=12)
 sid = t.start_session()
 for msg in ["We're a small nonprofit hoping to raise $1 million. Who could help us?",
-            "Before we pick anyone, what does a feasibility study actually involve?",
-            "We're in Southern California. Which of those firms looks most relevant to us?",
-            "How would I get in touch with the first one?",
-            "We want something formal we can send to a few firms so they can bid.",
-            "Tell me a joke about cats."]:
+            "Honestly our board is nervous about a number that big. What should we do before hiring anyone?",
+            "OK. Between the first two, which would suit a team of three people better, and what do we still not know?",
+            "Does the second one have any independent track record we can lean on?",
+            "Good. Turn all this into something I can send to firms."]:
     r = t.handle(sid, msg)
-    print(f"\n> {msg}\n[{r.kind}] llm_used={r.llm_used} notes={[n for n in r.notes if n.startswith('ai_')]}\n{r.text[:350]}")
+    print(f"\n> {msg}\n[{r.kind}] llm_used={r.llm_used} notes={[n for n in r.notes if n.startswith('ai_')]}\n{r.text[:600]}")
 spent = sum(x["est_cost_usd"] for x in usage.records)
 print(f"\nTotal recorded model spend so far: ${spent:.4f} (this check: ${spent - already:.4f})")

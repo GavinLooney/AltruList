@@ -144,3 +144,54 @@ def test_no_model_calls_without_paid_backend(fund_snapshot):
     from altrulist.truly.llm import MockLLM
     t = Truly(DirectoryIndex(fund_snapshot), MockLLM(), events=EventLog(), today=TODAY)
     assert start(t)(JOURNEY_1).recommendations
+
+
+# ---- grounded composition ----------------------------------------------------------------------
+SHEET = "Covenant Philanthropic Solutions: services Campaign Management. Located in Tustin. No pricing published."
+
+
+def _v(text, **kw):
+    return R.validate_composed(text, sheet=SHEET, user_message="we need help raising $1,000,000",
+                               names=["Covenant Philanthropic Solutions", "Alford Group"],
+                               shown_names=["Covenant Philanthropic Solutions"], **kw)
+
+
+def test_composed_text_accepts_grounded_personal_answer():
+    ok = ("For a small team raising $1,000,000, Covenant Philanthropic Solutions looks relevant because it lists "
+          "Campaign Management. They haven't published pricing, so budget fit is still unknown.")
+    assert _v(ok) == ok
+
+
+def test_composed_text_rejects_new_facts():
+    for bad in ("Covenant is based in Tustin and has 25 years of experience.",      # invented number
+                "Covenant Philanthropic Solutions is the best choice and trusted by many.",  # praise
+                "Alford Group is also worth a look.",                               # company not presented
+                "See https://example.com for more.", "Email them at a@b.org",
+                "They will guarantee your campaign succeeds.", "They charge $5,000."):
+        assert _v(bad) is None, bad
+
+
+class ComposingLLM(FakeLLM):
+    def __init__(self, *a, text="", **k):
+        super().__init__(*a, **k)
+        self.text, self.composed = text, 0
+
+    def compose(self, message, needs_text, sheet):
+        self.composed += 1
+        return self.text
+
+
+def test_composed_lead_in_added_only_when_valid(fund_snapshot):
+    good = "Since you're a small nonprofit planning a big campaign, here is how these providers line up."
+    llm = ComposingLLM("", {"action": "compare", "companies": [1, 2]}, text=good)
+    t, _ = make(fund_snapshot, llm)
+    say = start(t)
+    assert say(JOURNEY_1).recommendations
+    r = say("which of the top two suits us better?")
+    assert "ai_composed" in r.notes and r.text.startswith(good)
+    bad = ComposingLLM("", {"action": "compare", "companies": [1, 2]}, text="Both have 40 years of experience.")
+    t2, _ = make(fund_snapshot, bad)
+    say = start(t2)
+    say(JOURNEY_1)
+    r = say("which of the top two suits us better?")
+    assert "ai_composed" not in r.notes and "40 years" not in r.text

@@ -324,7 +324,28 @@ class Truly(fup.FollowupMixin):
         if reply is not None:
             reply.llm_used = True
             reply.notes += (f"ai_route:{d.action}",)
+            if d.action in airouter.COMPOSE_ACTIONS and reply.kind not in ("blocked", "refused"):
+                self._compose(s, reply, text)
         return reply
+
+    def _compose(self, s: Session, reply: Reply, text: str) -> None:
+        """Personalized, natural lead-in written by the model, kept only if it adds no new facts."""
+        llm = self.llm
+        if not hasattr(llm, "compose") or s.llm_calls >= self.max_llm_calls or not reply.text.strip():
+            return
+        sheet = reply.text
+        try:
+            s.llm_calls += 1
+            raw = llm.compose(text, str(s.needs.summary().get("text", "")), sheet)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - failures keep the code-rendered answer
+            return
+        shown = [x.name for x in self.index.snapshot.listings if x.name.lower() in sheet.lower()]
+        ok = airouter.validate_composed(raw, sheet=sheet, user_message=text, names=self._names,
+                                        shown_names=shown)
+        if ok:
+            reply.text = f"{ok}\n\n{reply.text}"
+            reply.intro = ok
+            reply.notes += ("ai_composed",)
 
     def _dispatch(self, s: Session, d: airouter.Decision, res: nlu.IntentResult, text: str,
                   companies: list[tuple[int, str]]) -> Reply | None:

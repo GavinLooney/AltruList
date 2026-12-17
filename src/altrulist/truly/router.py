@@ -22,6 +22,7 @@ COMPANY_ACTIONS = {"research_official_site", "research_independent", "contact_in
 # action -> follow-up kind understood by the deterministic follow-up layer
 FOLLOWUP_KIND = {"research_official_site": "research_company", "research_independent": "credibility",
                  "contact_info": "contact", "compatibility": "compat"}
+COMPOSE_ACTIONS = {"compare", "compatibility", "research_official_site", "research_independent"}
 MAX_ANSWER_CHARS = 700
 MAX_QUESTION_CHARS = 200
 MAX_REFS = 5
@@ -110,3 +111,37 @@ def parse(raw: str, *, companies: list[tuple[int, str]], topics: Iterable[str], 
         if d.question is None:
             return None
     return d
+
+
+# ---- grounded composition ---------------------------------------------------------------------
+MAX_COMPOSED_CHARS = 800
+_NUMBERISH = re.compile(r"[$]?\d[\d,.]*%?")
+_WORD = re.compile(r"[A-Za-z][A-Za-z'-]+")
+_ABSOLUTES = re.compile(r"\b(guarantee[sd]?|definitely will|certainly will|always|never fails|no risk|"
+                        r"best in|number one|#1)\b", re.IGNORECASE)
+
+
+def validate_composed(text: object, *, sheet: str, user_message: str, names: Iterable[str],
+                      shown_names: Iterable[str]) -> str | None:
+    """Accept a model-written, personalized answer ONLY if it adds nothing the fact sheet lacks:
+    no new numbers, links, contacts, markup, absolutes, claim words, or company names beyond the
+    ones the sheet already presents."""
+    t = " ".join(str(text or "").split())
+    if not t or len(t) > MAX_COMPOSED_CHARS:
+        return None
+    if _URL.search(t) or _EMAIL.search(t) or _PHONE.search(t) or _MARKUP.search(t) or _ABSOLUTES.search(t):
+        return None
+    if len(re.findall(r"[.!?](?:\s|$)", t)) > 6:
+        return None
+    base = (sheet + " " + user_message).lower()
+    for n in _NUMBERISH.findall(t):
+        if n.strip(".,").lower() not in base:
+            return None  # a figure that isn't in the verified facts or the customer's own words
+    for m in CLAIM_WORDS.finditer(t):
+        if m.group(0).lower() not in base:
+            return None  # praise or credentials the facts don't contain
+    allowed = {n.lower() for n in shown_names}
+    for n in _names_in(t, names, min_len=3):
+        if n.lower() not in allowed:
+            return None  # a company the reply doesn't present
+    return t
