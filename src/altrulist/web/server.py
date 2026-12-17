@@ -10,12 +10,14 @@ and works only when ALTRULIST_LIVE_INTEGRATIONS=true (read-only GETs of the publ
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from altrulist.accounts import AccountStore
 from altrulist.admin import research_dashboard, sync_dashboard
 from altrulist.common import load_settings
 from altrulist.directory import DirectoryIndex, SnapshotCache, load_directory
@@ -33,6 +35,7 @@ from altrulist.directory.sync import (
 from altrulist.research.cache import invalidate_for_changes
 from altrulist.research.factory import build_research
 from altrulist.truly import EventLog, MockLLM, Truly
+from altrulist.truly.applications import VerificationApplications
 from altrulist.truly.events import DEFAULT_EVENT_LOG
 from altrulist.truly.llm import DEFAULT_USAGE_LOG, UsageTracker
 from altrulist.truly.session import SessionStore
@@ -85,7 +88,7 @@ def make_handler(app: WebApp) -> type[BaseHTTPRequestHandler]:
 
 def build_app(*, cache_path: Path | None, live: bool, branding_file: str | None,
               allowed_origins: tuple[str, ...], no_log: bool, admin_token: str = "",
-              scheduler: bool = False) -> WebApp:
+              scheduler: bool = False, ai: bool = False) -> WebApp:
     settings = load_settings()
     cache = SnapshotCache(cache_path) if cache_path else SnapshotCache()
     slog = SyncLog(DEFAULT_SYNC_LOG)
@@ -101,8 +104,18 @@ def build_app(*, cache_path: Path | None, live: bool, branding_file: str | None,
     usage = UsageTracker(DEFAULT_USAGE_LOG)
     stack = build_research(settings, tracker=usage)
 
+    llm: object = MockLLM()
+    ai_note = "MOCK AI, no paid calls"
+    if ai:  # opt-in: the real model, only if every paid-API gate and budget allows it
+        try:
+            from altrulist.truly.llm import AnthropicBackend
+            llm = AnthropicBackend(settings, tracker=usage)
+            ai_note = f"REAL AI ({settings.anthropic_model}), budget-guarded"
+        except Exception as e:  # noqa: BLE001 - SafetyError/BudgetExceeded/ImportError: stay on the mock
+            ai_note = f"MOCK AI (real AI requested but unavailable: {type(e).__name__})"
+
     def make_truly(snap) -> Truly:
-        return Truly(DirectoryIndex(snap), MockLLM(), store=store, events=events,
+        return Truly(DirectoryIndex(snap), llm, store=store, events=events,
                      max_llm_calls_per_session=settings.truly_max_llm_calls_per_session, clock=time.time,
                      research=stack.service, external_leads=stack.leads, research_gate=stack.gate)
 
@@ -121,8 +134,14 @@ def build_app(*, cache_path: Path | None, live: bool, branding_file: str | None,
         state.update(snap=res.snapshot, source=res.source)
         return make_truly(res.snapshot)
 
-    config = WebConfig(allowed_origins=allowed_origins, admin_token=admin_token,
-                       branding=Branding.load(branding_file))
+    env = os.environ.get
+    on = lambda k: env(k, "").strip().lower() in ("1", "true", "yes")
+    demo = ("Truly is in testing: it uses a real AI model under a small spending cap; provider "
+            "details come straight from the AltruList directory." if ai_note.startswith("REAL") else None)
+    config = WebConfig(allowed_origins=allowed_origins, admin_token=admin_token or env("ALTRULIST_ADMIN_TOKEN", ""),
+                       branding=Branding.load(branding_file), admin_remote=on("ALTRULIST_ADMIN_REMOTE"),
+                       trust_proxy=on("ALTRULIST_TRUST_PROXY"),
+                       admin_allowed_ips=tuple(x.strip() for x in env("ALTRULIST_ADMIN_ALLOWED_IPS", "").split(",") if x.strip()))
     ledger, audit = ChangeLedger(), AuditLog()
     processor = ChangeProcessor(cache, loaded.snapshot, ledger, audit, None)
     ledger.seed_from(loaded.snapshot) if not ledger.entities else None
@@ -179,7 +198,15 @@ def build_app(*, cache_path: Path | None, live: bool, branding_file: str | None,
                  actions={"sync_incremental": action(run_incremental), "sync_full": action(run_full),
                           "check_pages": check_pages},
                  extra_summary=extra)
+    if demo:
+        app.config.demo_notice = demo
     app.research = stack
+    app.ai_note = ai_note
+    if stack is not None and getattr(stack, "proposals", None) is not None:
+        app.applications = VerificationApplications(Path("data/local/verification_applications.json"), stack.proposals)
+    if os.environ.get("ALTRULIST_ACCOUNTS", "").strip().lower() in ("1", "true", "yes"):
+        app.accounts = AccountStore("data/local/accounts.json", os.environ.get("ACCOUNT_TOKEN_SECRET", ""))
+        app.config.dev_accounts = os.environ.get("ALTRULIST_DEV_ACCOUNTS", "").strip().lower() in ("1", "true", "yes")
     app.scheduler = SyncScheduler(ledger, run_incremental, run_full) if scheduler else None
     return app
 
@@ -199,6 +226,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scheduler", action="store_true",
                     help="run the 15-minute incremental + nightly full sync in the background "
                          "(read-only; needs ALTRULIST_LIVE_INTEGRATIONS=true)")
+    ap.add_argument("--ai", action="store_true",
+                    help="use the real Anthropic model (needs the paid-API gates, key and budgets in .env; "
+                         "falls back to the mock if any is missing)")
     ap.add_argument("--no-log", action="store_true", help="do not write anonymous event logs")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args(argv)
@@ -206,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         app = build_app(cache_path=args.cache, live=args.live, branding_file=branding_file,
                         allowed_origins=tuple(args.allow_origin), no_log=args.no_log,
-                        scheduler=args.scheduler)
+                        scheduler=args.scheduler, ai=args.ai)
     except DirectoryUnavailable as e:
         print(f"Error: {e}\nRun: python -m altrulist.directory.sync (with "
               "ALTRULIST_LIVE_INTEGRATIONS=true) to create the cache.", file=sys.stderr)
@@ -223,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     server.daemon_threads = True
     info = app.directory_info()
     base = f"http://{args.host}:{args.port}"
-    print(f"Truly web app (MOCK AI, no paid calls): {info['providers']} providers, "
+    print(f"Truly web app ({app.ai_note}): {info['providers']} providers, "
           f"{info['categories']} categories, data age {info['data_age_hours']}h")
     print(f"  Chat:  {base}/")
     print(f"  Admin: {base}/admin?token={app.admin_token}   (this computer only)")

@@ -37,3 +37,9 @@ code is unread; free-vs-paid features unknown; whether renewals are Stripe Subsc
 - robots.txt/terms of specific sites are respected at runtime; legal review of automated retrieval
   and of storing public contact details is recommended before live use.
 - Cache invalidation on WordPress listing changes is not yet wired.
+- Production sign-in for nonprofit accounts is undecided (WordPress SSO vs emailed sign-in link). The
+  emailed link needs authorization to send email; until then accounts work only in local dev mode.
+- Saved items are keyed by account but sessions are in memory on one instance; running more than one
+  instance needs a shared session store (not built).
+- Provider-side verification applications are submitted by anyone claiming a listing; the human reviewer
+  must check the evidence actually belongs to that business. Domain-ownership proof is not automated.

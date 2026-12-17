@@ -240,7 +240,7 @@ def test_admin_requires_loopback_and_token(app):
     r = app.handle("GET", "/admin?token=adm-token-for-tests", {}, b"", ME)
     assert r.status == 302 and "HttpOnly" in r.headers["Set-Cookie"] and \
         "SameSite=Strict" in r.headers["Set-Cookie"]
-    cookie = {"Cookie": "truly_admin=adm-token-for-tests"}
+    cookie = {"Cookie": "truly_admin=" + app._session_cookie_value()}
     assert app.handle("GET", "/admin", cookie, b"", ME).status == 200
     # remote client with a valid cookie is still refused
     assert app.handle("GET", "/api/admin/summary", cookie, b"", "203.0.113.5").status == 401
@@ -254,7 +254,7 @@ def test_admin_summary_pause_and_privacy(app):
     sid = new_session(app)
     chat(app, sid, "I need a plumber")  # unmet demand
     chat(app, sid, "my email is jane.doe@example.org, I need a grant writer")
-    cookie = {"Cookie": "truly_admin=adm-token-for-tests", "Content-Type": "application/json"}
+    cookie = {"Cookie": "truly_admin=" + app._session_cookie_value(), "Content-Type": "application/json"}
     r = app.handle("GET", "/api/admin/summary", cookie, b"", ME)
     d = json.loads(r.body)
     assert r.status == 200 and d["web"]["ai_backend"] == "mock" and d["web"]["chat"] == 2
@@ -271,7 +271,7 @@ def test_admin_summary_pause_and_privacy(app):
 
 
 def test_admin_refresh_without_live_is_clean_error(app):
-    cookie = {"Cookie": "truly_admin=adm-token-for-tests", "Content-Type": "application/json"}
+    cookie = {"Cookie": "truly_admin=" + app._session_cookie_value(), "Content-Type": "application/json"}
     r = app.handle("POST", "/api/admin/refresh", cookie, b"{}", ME)
     assert r.status == 400  # not configured in this fixture
 
@@ -352,3 +352,44 @@ def test_rfp_download_endpoint(app):
     st, doc = post(app, "/api/rfp", {"session_id": sid, "format": "html"})
     assert st.status == 200 and doc["filename"].endswith(".html") and "Request for Proposals" in doc["content"]
     assert post(app, "/api/rfp", {"session_id": "x" * 43, "format": "md"})[0].status == 404
+
+
+# ---- remote (production) admin access -----------------------------------------------------
+LONG = "T" * 40
+
+
+def _remote_app(convo_index, **kw):
+    return WebApp(Truly(convo_index), Settings(),
+                  WebConfig(admin_token=LONG, admin_remote=True, trust_proxy=True, **kw))
+
+
+def _fwd(ip, https=True):
+    return {"X-Forwarded-For": ip, "X-Forwarded-Proto": "https" if https else "http"}
+
+
+def test_remote_admin_requires_https_token_and_allowlist(convo_index):
+    app = _remote_app(convo_index, admin_allowed_ips=("198.51.100.7",))
+    ok = app.handle("GET", f"/admin?token={LONG}", _fwd("198.51.100.7"), b"", "10.0.0.1")
+    assert ok.status == 302 and "Secure" in ok.headers["Set-Cookie"] and LONG not in ok.headers["Set-Cookie"]
+    ck = {"Cookie": ok.headers["Set-Cookie"].split(";")[0], **_fwd("198.51.100.7")}
+    assert app.handle("GET", "/api/admin/summary", ck, b"", "10.0.0.1").status == 200
+    assert app.handle("GET", f"/admin?token={LONG}", _fwd("198.51.100.7", https=False), b"", "10.0.0.1").status == 403
+    assert app.handle("GET", f"/admin?token={LONG}", _fwd("203.0.113.9"), b"", "10.0.0.1").status == 403
+    assert app.handle("GET", "/api/admin/summary", {**ck, **_fwd("203.0.113.9")}, b"", "10.0.0.1").status == 401
+
+
+def test_remote_admin_off_or_weak_token_refused(convo_index):
+    t = Truly(convo_index)
+    off = WebApp(t, Settings(), WebConfig(admin_token=LONG, trust_proxy=True))
+    assert off.handle("GET", f"/admin?token={LONG}", _fwd("198.51.100.7"), b"", "10.0.0.1").status == 403
+    weak = WebApp(t, Settings(), WebConfig(admin_token="short", admin_remote=True, trust_proxy=True))
+    assert weak.handle("GET", "/admin?token=short", _fwd("198.51.100.7"), b"", "10.0.0.1").status == 403
+
+
+def test_remote_admin_lockout_after_failures(convo_index):
+    app = _remote_app(convo_index)
+    for _ in range(5):
+        assert app.handle("GET", "/admin?token=wrong", _fwd("198.51.100.7"), b"", "10.0.0.1").status == 403
+    r = app.handle("GET", f"/admin?token={LONG}", _fwd("198.51.100.7"), b"", "10.0.0.1")
+    assert r.status == 403  # locked out even with the right token
+    assert app.handle("GET", f"/admin?token={LONG}", _fwd("198.51.100.8"), b"", "10.0.0.1").status == 302

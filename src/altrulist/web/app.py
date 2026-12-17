@@ -18,15 +18,17 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from altrulist.accounts import KINDS, AccountError, AccountStore
 from altrulist.admin import truly_dashboard
 from altrulist.common import Settings
 from altrulist.directory.changes import parse_webhook
 from altrulist.truly import Truly
 from altrulist.truly import rfp as rfpmod
+from altrulist.truly.applications import ApplicationError, VerificationApplications
 from altrulist.truly.insights import shared_intelligence, vendor_data_quality
 from altrulist.truly.session import SESSION_ID_RE
 
@@ -81,6 +83,15 @@ class Response:
 class WebConfig:
     allowed_origins: tuple[str, ...] = ()  # origins allowed to embed the widget (CORS)
     admin_token: str = ""  # generated if empty
+    # Remote admin (production). OFF by default: admin stays loopback-only. When on it additionally
+    # requires an explicit long token, HTTPS (from a trusted proxy), an optional IP allow-list and
+    # lock-out after repeated failures.
+    admin_remote: bool = False
+    admin_allowed_ips: tuple[str, ...] = ()
+    trust_proxy: bool = False  # take client IP / scheme from X-Forwarded-* (only behind your own proxy)
+    admin_max_failures: int = 5
+    admin_lockout_s: float = 900.0
+    dev_accounts: bool = False  # local-only sign-in by email (never in production)
     max_body_bytes: int = 8 * 1024
     ip_requests_per_min: int = 90
     ip_sessions_per_min: int = 10
@@ -141,7 +152,12 @@ class WebApp:
         self.directory_info = directory_info or (dict)
         self.clock = clock
         self.paused = False
+        self.ai_note = "MOCK AI, no paid calls"
+        self._https = False
+        self._admin_fails: dict[str, list[float]] = {}
         self.scheduler: Any = None
+        self.applications: VerificationApplications | None = None
+        self.accounts: AccountStore | None = None  # set by the server when accounts are enabled
         self.research: Any = None  # ResearchStack (set by the server); None = directory-only Truly
         self.scheduler_running = False
         self.lock = threading.Lock()  # the engine is not thread-safe; replies take milliseconds
@@ -158,6 +174,11 @@ class WebApp:
         h = {k.lower(): v for k, v in headers.items()}
         path, _, query = target.partition("?")
         method = method.upper()
+        self._https = False
+        if self.config.trust_proxy:
+            fwd = [x.strip() for x in h.get("x-forwarded-for", "").split(",") if x.strip()]
+            client_ip = fwd[-1] if fwd else client_ip  # the hop our own proxy appended
+            self._https = h.get("x-forwarded-proto", "").lower() == "https"
         try:
             if path in STATIC_ROUTES and method in {"GET", "HEAD"}:
                 return self._static(path, query, h, client_ip)
@@ -176,11 +197,11 @@ class WebApp:
         name, ctype = STATIC_ROUTES[path]
         headers = {**SECURITY_HEADERS, "Content-Type": ctype}
         if path == "/admin":
-            if ip not in LOOPBACK:
-                return _err(403, "forbidden", "Admin is only available from this computer.")
+            if not self._admin_origin_ok(ip):
+                return _err(403, "forbidden", "Admin isn't available from here.")
             tok = dict(p.split("=", 1) for p in query.split("&") if "=" in p).get("token", "")
             if tok:
-                if not hmac.compare_digest(tok, self.admin_token):
+                if not self._token_ok(tok, ip):
                     return _err(403, "forbidden", "Invalid admin token.")
                 headers.update({"Location": "/admin", "Set-Cookie": self._cookie()})
                 return Response(302, headers, b"")
@@ -192,15 +213,45 @@ class WebApp:
         data = (self.config.static_dir / name).read_bytes()
         return Response(200, headers, data)
 
+    def _session_cookie_value(self) -> str:
+        # the cookie holds a derived value, never the admin token itself
+        return hmac.new(self.admin_token.encode(), b"truly-admin-session", "sha256").hexdigest()
+
     def _cookie(self) -> str:
-        return f"truly_admin={self.admin_token}; HttpOnly; SameSite=Strict; Path=/"
+        secure = "; Secure" if self._https else ""
+        return f"truly_admin={self._session_cookie_value()}; HttpOnly; SameSite=Strict; Path=/{secure}"
+
+    def _admin_origin_ok(self, ip: str) -> bool:
+        if ip in LOOPBACK:
+            return True
+        c = self.config
+        return (c.admin_remote and len(self.admin_token) >= 32 and bool(c.admin_token) and self._https
+                and (not c.admin_allowed_ips or ip in c.admin_allowed_ips))
+
+    def _locked_out(self, ip: str) -> bool:
+        now = self.clock()
+        fails = [x for x in self._admin_fails.get(ip, []) if now - x < self.config.admin_lockout_s]
+        self._admin_fails[ip] = fails
+        return len(fails) >= self.config.admin_max_failures
+
+    def _token_ok(self, tok: str, ip: str) -> bool:
+        if self._locked_out(ip):
+            return False
+        ok = bool(tok) and hmac.compare_digest(tok, self.admin_token)
+        if not ok:
+            self._admin_fails.setdefault(ip, []).append(self.clock())
+            if len(self._admin_fails) > self.config.max_tracked_ips:
+                self._admin_fails.pop(next(iter(self._admin_fails)))
+        return ok
 
     def _admin_ok(self, h: dict[str, str], ip: str) -> bool:
-        if ip not in LOOPBACK:
+        if not self._admin_origin_ok(ip) or self._locked_out(ip):
             return False
         cookies = dict(c.strip().split("=", 1) for c in h.get("cookie", "").split(";") if "=" in c)
-        tok = cookies.get("truly_admin", "") or h.get("x-admin-token", "")
-        return bool(tok) and hmac.compare_digest(tok, self.admin_token)
+        ck = cookies.get("truly_admin", "")
+        if ck and hmac.compare_digest(ck, self._session_cookie_value()):
+            return True
+        return self._token_ok(h.get("x-admin-token", ""), ip)
 
     # ------------------------------------------------------------------ api
     def _origin_ok(self, h: dict[str, str]) -> tuple[bool, str]:
@@ -217,8 +268,8 @@ class WebApp:
     def _api(self, method: str, path: str, h: dict[str, str], body: bytes, ip: str) -> Response:
         is_admin = path.startswith("/api/admin/")
         ok, cors_origin = self._origin_ok(h)
-        if is_admin and cors_origin:
-            ok = False  # admin is same-origin only, never CORS-enabled
+        if (is_admin or path.startswith("/api/account/")) and cors_origin:
+            ok = False  # admin and account APIs are same-origin only, never CORS-enabled
         if not ok:
             self.stats["bad_origin"] += 1
             return _err(403, "bad_origin", "This site isn't allowed to use Truly.")
@@ -250,6 +301,19 @@ class WebApp:
         if self.paused:
             return _err(503, "paused", "Truly is temporarily unavailable. Please try again "
                         "later.", cors)
+        if path.startswith("/api/account/"):
+            return self._account_api(path, h, data)
+        if path == "/api/verification/apply":
+            if self.applications is None:
+                return _err(404, "disabled", "Verification applications aren't open yet.", cors)
+            known = {x.id for x in self.truly.index.snapshot.listings}
+            try:
+                a = self.applications.submit(data.get("listing_id"), data.get("email"), data.get("items"), known)
+            except ApplicationError as e:
+                return _err(400, "bad_application", str(e), cors)
+            return _json(200, {"received": True, "application_id": a.id,
+                               "message": "Thank you. A person at AltruList will review your evidence. "
+                                          "Verification is never automatic and cannot be purchased."}, cors)
         if path == "/api/session":
             if not self._sess_limit.allow(ip):
                 self.stats["rate_limited"] += 1
@@ -307,6 +371,78 @@ class WebApp:
                 done = self.truly.end_session(sid)
             return _json(200, {"deleted": done}, cors)
         return _err(404, "not_found", "Not found.", cors)
+
+    def _account_api(self, path: str, h: dict[str, str], data: dict[str, Any]) -> Response:
+        """Saved providers/comparisons/research/RFPs/conversations for a signed-in nonprofit."""
+        store = self.accounts
+        if store is None:
+            return _err(404, "accounts_disabled", "Accounts aren't enabled on this server.")
+        if path == "/api/account/register":
+            if self.settings.env == "production" or not self.config.dev_accounts:
+                return _err(403, "registration_disabled", "Sign-in isn't available yet.")
+            try:
+                aid = store.register(str(data.get("email", "")))
+            except AccountError as e:
+                return _err(400, "bad_email", str(e))
+            return _json(200, {"token": store.issue_token(aid)})
+        auth = h.get("authorization", "")
+        aid = store.verify_token(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
+        if aid is None:
+            return _err(401, "unauthorized", "Please sign in.")
+        try:
+            if path == "/api/account/list":
+                kind = data.get("kind") if data.get("kind") in KINDS else None
+                return _json(200, {"items": [{"id": i.id, "kind": i.kind, "created": i.created,
+                                              "data": i.data} for i in store.list(aid, kind)]})
+            if path == "/api/account/delete":
+                return _json(200, {"deleted": store.delete(aid, str(data.get("item_id", "")))})
+            if path == "/api/account/export":
+                return _json(200, store.export(aid))
+            if path == "/api/account/erase":
+                return _json(200, {"erased": store.erase(aid)})
+            sid = data.get("session_id")
+            if not isinstance(sid, str) or not SESSION_ID_RE.match(sid):
+                return _err(400, "bad_session", "Missing or malformed session.")
+            if path == "/api/account/restore":
+                item = next((i for i in store.list(aid, "conversation") if i.id == data.get("item_id")), None)
+                with self.lock:
+                    ok = item is not None and self.truly.restore_state(sid, item.data)
+                return _json(200 if ok else 404, {"restored": ok})
+            if path == "/api/account/save":
+                kind = data.get("kind")
+                with self.lock:
+                    state = self.truly.export_state(sid)
+                    known = {x.id for x in self.truly.index.snapshot.listings}
+                if state is None:
+                    return _err(404, "no_session", "That conversation has ended.")
+                lid = data.get("listing_id")
+                if kind == "provider":
+                    if not (isinstance(lid, int) and not isinstance(lid, bool) and lid in known):
+                        return _err(400, "bad_listing", "Unknown provider.")
+                    payload: dict[str, Any] = {"listing_id": lid}
+                elif kind == "comparison":
+                    comps = state["comparisons"]
+                    if not comps:
+                        return _err(404, "nothing_to_save", "There's no comparison in this conversation yet.")
+                    payload = {"listing_ids": comps[-1], "needs_text": state["needs_text"]}  # type: ignore[index]
+                elif kind == "research":
+                    f = state["focus_id"]
+                    if f is None:
+                        return _err(404, "nothing_to_save", "No company is being discussed yet.")
+                    payload = {"listing_id": f, "needs_text": state["needs_text"]}
+                elif kind == "rfp":
+                    if not state["rfp"]:
+                        return _err(404, "nothing_to_save", "There's no RFP draft yet.")
+                    payload = dict(state["rfp"])  # type: ignore[arg-type]
+                elif kind == "conversation":
+                    payload = state
+                else:
+                    return _err(400, "bad_kind", "Unknown item type.")
+                it = store.save(aid, str(kind), payload)
+                return _json(200, {"saved": True, "item_id": it.id})
+        except AccountError as e:
+            return _err(400, "account_error", str(e))
+        return _err(404, "not_found", "Not found.")
 
     def _read_json(self, h: dict[str, str], body: bytes) -> tuple[dict[str, Any], Response | None]:
         if h.get("content-type", "").split(";")[0].strip().lower() != "application/json":
@@ -435,6 +571,20 @@ class WebApp:
             if not reviewer or not isinstance(pid, int):
                 return _err(400, "bad_request", "A proposal id and a named reviewer are required.")
             ok = st.proposals.approve(pid, reviewer) if op == "approve" else st.proposals.reject(pid, reviewer)
+            return _json(200 if ok else 404, {"ok": ok})
+        if op in ("applications", "app_approve", "app_reject"):
+            apps = self.applications
+            if apps is None:
+                return _err(400, "unavailable", "Verification applications aren't configured.")
+            if op == "applications":
+                return _json(200, {"pending": [asdict(a) for a in apps.pending()][:50],
+                                   "summary": apps.summary()})
+            reviewer, aid = str(data.get("reviewer", "")).strip()[:60], str(data.get("id", ""))
+            try:
+                ok = (apps.approve(aid, reviewer) if op == "app_approve"
+                      else apps.reject(aid, reviewer, str(data.get("note", ""))))
+            except ApplicationError as e:
+                return _err(400, "bad_request", str(e))
             return _json(200 if ok else 404, {"ok": ok})
         if op == "proposals":
             return _json(200, {"pending": [i.to_dict() for i in st.proposals.pending()][:50],

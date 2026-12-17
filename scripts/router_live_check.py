@@ -6,11 +6,11 @@ from datetime import date
 
 os.environ["RESEARCH_WEB_SEARCH_ENABLED"] = "false"  # no $0.01 searches in this check
 
-from altrulist.common import load_settings  # noqa: E402
-from altrulist.directory import DirectoryIndex, SnapshotCache  # noqa: E402
-from altrulist.research.factory import build_research  # noqa: E402
-from altrulist.truly import EventLog, Truly  # noqa: E402
-from altrulist.truly.llm import AnthropicBackend, UsageTracker  # noqa: E402
+from altrulist.common import load_settings
+from altrulist.directory import DirectoryIndex, SnapshotCache
+from altrulist.research.factory import build_research
+from altrulist.truly import EventLog, Truly
+from altrulist.truly.llm import AnthropicBackend, UsageTracker
 
 CAP = 0.25
 s = load_settings()

@@ -172,6 +172,48 @@ class Truly(fup.FollowupMixin):
                                 "Draft an introductory email"],
                 "listing": {"id": x.id, "name": n}}
 
+    def export_state(self, session_id: str) -> dict[str, object] | None:
+        """Structured snapshot for a signed-in customer's own saved items (no message text)."""
+        s = self.store.get(session_id)
+        if s is None:
+            return None
+        known = {x.id for x in self.index.snapshot.listings}
+        keep = lambda ids: [i for i in dict.fromkeys(ids) if i in known][:20]
+        return {"needs_text": str(s.needs.summary().get("text", ""))[:400], "stage": s.stage,
+                "focus_id": s.focus_id if s.focus_id in known else None,
+                "discussed": keep(s.discussed), "shown": keep(s.last_results),
+                "comparisons": [keep(list(c)) for c in s.comparisons[-5:]],
+                "rejected": keep(list(s.rejected)), "timeline": s.timeline,
+                "rfp": ({"title": s.rfp.title, "fields": dict(s.rfp.fields)}  # type: ignore[attr-defined]
+                        if s.rfp is not None else None)}
+
+    def restore_state(self, session_id: str, state: dict[str, object]) -> bool:
+        """Resume a saved conversation snapshot in a fresh session."""
+        s = self.store.get(session_id)
+        if s is None or not isinstance(state, dict):
+            return False
+        known = {x.id for x in self.index.snapshot.listings}
+        ids = lambda v: [i for i in (v or []) if isinstance(i, int) and i in known]
+        txt = state.get("needs_text")
+        if isinstance(txt, str) and txt:
+            nlu.apply_extracted(s.needs, self.extractor.extract(txt[:400]), replace_topic=True)
+        s.discussed, s.last_results = ids(state.get("discussed")), ids(state.get("shown"))
+        s.rec_order = list(s.last_results)
+        s.rejected = set(ids(state.get("rejected")))
+        s.comparisons = [tuple(ids(c)) for c in (state.get("comparisons") or []) if len(ids(c)) >= 2]
+        f = state.get("focus_id")
+        s.focus_id = f if isinstance(f, int) and f in known else None
+        stage = state.get("stage")
+        s.stage = stage if stage in ("exploring", "shortlisted", "evaluating", "comparing",
+                                     "preparing_contact", "deciding") else "exploring"
+        tl = state.get("timeline")
+        s.timeline = tl[:40] if isinstance(tl, str) else ""
+        r = state.get("rfp")
+        if isinstance(r, dict) and isinstance(r.get("fields"), dict):
+            s.rfp = rfpmod.RFP(fields={str(k)[:40]: str(v)[:2000] for k, v in r["fields"].items()},
+                               title=str(r.get("title", ""))[:120])
+        return True
+
     def end_session(self, session_id: str) -> bool:
         return self.store.delete(session_id)
 

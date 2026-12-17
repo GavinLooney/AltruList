@@ -105,3 +105,28 @@
 47. **Verified badges come only from human-approved, cited research findings**; the recommendation
     advantage is capped at 0.10, default 0, and cannot promote providers that fail the service gate.
 48. **Truly brand**: original SVG T mark in AltruList blue/teal; widget builds it via DOMParser (no innerHTML).
+
+## Phase 3G decisions (AI routing, accounts, verification, remote admin)
+49. **AI tool selection** (`truly/router.py`): when a paid backend is active, a Haiku call picks ONE tool
+    per message from a closed enum (answer, search, official-site research, independent research, contact
+    info, compatibility, compare, RFP, clarify). Output is strict JSON; unknown keys/actions, company refs
+    outside the numbered context, unsafe answer text (URLs, phones, emails, markup, prices, claim words,
+    company names) invalidate the decision and the rules handle the message. The model never sees ids,
+    vendor text, reviews or web content and never writes vendor facts; every selected tool runs through
+    the same handlers, gates, budgets and audits as before. Greeting/thanks/bye/reset/memory/about and
+    manipulation, and bulk-contact requests, never reach the model. Router calls count against
+    `TRULY_MAX_LLM_CALLS_PER_SESSION` and the budget guard (≈$0.0002 each with Haiku 5.5).
+50. **Accounts and saved items** (`accounts/`): opaque ids, email only for identity, saved items stored as
+    structured snapshots (listing ids, needs summary, RFP answers), never message text; items are
+    exportable and erasable; tokens are HMAC-signed with expiry. Sign-in for production is NOT built (needs
+    outbound email or WordPress SSO); local email sign-in exists only when `ALTRULIST_DEV_ACCOUNTS=true`
+    and is refused when `ALTRULIST_ENV=production`.
+51. **Verification applications** (`truly/applications.py`): providers submit evidence links; only a named
+    human reviewer's approval creates an approved proposal, which is the sole input to badges. No payment
+    path; applicant email lives only in the applications file.
+52. **Remote admin** is off by default (loopback only). When enabled it additionally needs a 32+ char token
+    from the environment, HTTPS via a trusted proxy, an optional IP allow-list and 5-failure lock-out; the
+    admin cookie holds a derived value, never the token.
+53. **Web server AI is opt-in** (`python -m altrulist.web --ai`) and falls back to the mock if any paid-API
+    gate, key or budget is missing. `python -m altrulist.preflight` validates deployment configuration
+    without printing secrets.

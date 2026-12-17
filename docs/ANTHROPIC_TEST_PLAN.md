@@ -81,3 +81,13 @@ cited sources, and that no customer data appears in the logged query. Abort on a
    if the budgets add up to more than $0.25.) Optionally edit the file with `notepad .env`.
 3. Run: `.\.venv\Scripts\python scripts\anthropic_scoped_test.py` and send me the printed output
    (it never prints the key). Then delete the key from `.env` or revoke it in the Console.
+
+## Results (executed 2026-12-17, model claude-haiku-5-5)
+- Scoped test (`scripts/anthropic_scoped_test.py`): 7-message conversation; 3 model calls (intro ×2,
+  needs extraction) and 3 independent web searches. Recorded spend ≈ $0.034 of the $0.25 authorization
+  (Anthropic Console is authoritative). Search cap per conversation (3) enforced; a prompt-injection
+  message was refused.
+- Router check (`scripts/router_live_check.py`, web search off): 6 messages; the model chose answer,
+  compare and contact tools correctly; ≈ $0.0014.
+- Lesson: saving `.env` in an editor replaced the file and dropped pre-filled settings; the key line was
+  preserved by appending settings rather than rewriting the file.
