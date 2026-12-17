@@ -74,6 +74,8 @@ def _norm(s: str) -> str:
 
 
 def urllib_page_fetch(url: str, headers: dict[str, str]) -> PageResult:  # pragma: no cover - network
+    if not url.lower().startswith(("https://", "http://")):
+        raise ValueError("Only http(s) URLs are allowed.")  # never file:/ or custom schemes
     req = urllib.request.Request(url, headers={"User-Agent": "AltruListTruly/0.1 (page change check)",
                                                **headers})
     try:

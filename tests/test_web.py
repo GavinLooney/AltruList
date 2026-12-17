@@ -393,3 +393,20 @@ def test_remote_admin_lockout_after_failures(convo_index):
     r = app.handle("GET", f"/admin?token={LONG}", _fwd("198.51.100.7"), b"", "10.0.0.1")
     assert r.status == 403  # locked out even with the right token
     assert app.handle("GET", f"/admin?token={LONG}", _fwd("198.51.100.8"), b"", "10.0.0.1").status == 302
+
+
+def test_oversize_body_gets_413_reliably_without_connection_reset(app):
+    """Regression: the server used to close with the body unread, so Windows sent a RST and the
+    client saw ConnectionAbortedError instead of the 413 (intermittent)."""
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        for _ in range(40):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("POST", "/api/chat", b"x" * 200000, {"Content-Type": "application/json"})
+            assert c.getresponse().status == 413
+            c.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()

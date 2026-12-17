@@ -63,7 +63,19 @@ def make_handler(app: WebApp) -> type[BaseHTTPRequestHandler]:
                 if length > app.config.max_body_bytes:
                     self.send_response(413)
                     self.send_header("Connection", "close")
+                    self.send_header("Content-Length", "0")
                     self.end_headers()
+                    self.wfile.flush()
+                    self.close_connection = True
+                    # Drain (a bounded amount of) the unread body before closing. Closing a socket with
+                    # unread data makes Windows/TCP send a RST, which clients see as
+                    # ConnectionAbortedError before they can read the 413.
+                    remaining = min(length, 1 << 20)
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
                     return
             else:
                 body = self.rfile.read(length) if length else b""

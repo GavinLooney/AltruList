@@ -69,10 +69,12 @@ Transport = Callable[[str, float], HttpResponse]
 
 
 def urllib_transport(url: str, timeout: float) -> HttpResponse:
+    if not url.lower().startswith(("https://", "http://")):
+        raise ValueError("Only http(s) URLs are allowed.")  # never file:/ or custom schemes
     req = urllib.request.Request(
         url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - scheme checked above
             body = r.read(MAX_RESPONSE_BYTES + 1)
             return HttpResponse(r.status, {k.lower(): v for k, v in r.headers.items()}, body)
     except urllib.error.HTTPError as e:
