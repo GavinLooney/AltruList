@@ -100,9 +100,13 @@ def reply_payload(reply: Reply, *, ok: bool = True) -> dict[str, object]:
     recs = reply.recommendations
     out: dict[str, object] = {"kind": reply.kind, "quick_replies": list(reply.quick_replies),
                               "needs": reply.needs, "notes": list(reply.notes)}
+    if reply.rfp_ready:
+        out["rfp"] = {"formats": ["md", "html", "txt"]}
     if reply.sources:
         out["sources"] = [{"label": lbl, "url": safe_url(u), "type": t} for lbl, u, t in reply.sources
                           if safe_url(u)]
+    if reply.table:
+        out["compare"] = reply.table
     if not recs:
         out["text"] = reply.text
         return out

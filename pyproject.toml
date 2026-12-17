@@ -35,4 +35,4 @@ src = ["src", "tests"]
 ignore = ["ISC004", "RUF012", "FLY002", "FURB192"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["C408", "RUF059"]
+"tests/*" = ["C408", "RUF059", "F811"]

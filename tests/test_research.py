@@ -560,3 +560,77 @@ def test_covenant_gets_no_special_treatment_in_code():
     for p in pathlib.Path("src/altrulist").rglob("*.py"):
         txt = p.read_text(encoding="utf-8").lower().replace('("covenant", "alford")', "")
         assert "covenant" not in txt, p
+
+
+# ---------------- invalidation when the listing changes ----------------
+def test_changed_website_purges_old_research_and_category_change_drops_services():
+    from dataclasses import replace
+
+    from altrulist.directory.changes import ChangeProcessor
+    from altrulist.research.cache import invalidate_for_changes
+    svc, *_ = make_service()
+    run(svc, COV, "research_company")
+    assert svc.cache.facts(COV.id)
+    same = replace(COV, description="New text only")
+    assert invalidate_for_changes(svc.cache, [COV], [same]) == 0 and svc.cache.facts(COV.id)
+    recat = replace(COV, categories=("Grant Writing",))
+    assert invalidate_for_changes(svc.cache, [COV], [recat]) == 1
+    assert not svc.cache.is_fresh(COV.id, "services", RT) and svc.cache.facts(COV.id)
+    moved = replace(COV, website="https://www.someone-else.test")
+    assert invalidate_for_changes(svc.cache, [COV], [moved]) == 1
+    assert not svc.cache.facts(COV.id) and not svc.cache.contacts(COV.id)
+    assert ChangeProcessor.__init__  # the hook is wired in ChangeProcessor (see next test)
+
+
+def test_removed_listing_research_is_dropped():
+    from altrulist.research.cache import invalidate_for_changes
+    svc, *_ = make_service()
+    run(svc, COV, "contact")
+    assert invalidate_for_changes(svc.cache, [COV], []) == 1 and not svc.cache.contacts(COV.id)
+
+
+def test_change_processor_calls_the_hook_on_upsert_and_delete(convo_snapshot):
+    from dataclasses import replace
+
+    from altrulist.directory.changes import AuditLog, ChangeEvent, ChangeLedger, ChangeProcessor
+    snap = convo_snapshot
+    lst = snap.listings[0]
+    proc = ChangeProcessor(None, snap, ChangeLedger(), AuditLog(), None)
+    seen = []
+    proc.on_listing_change = lambda old, new: seen.append((len(old), len(new)))
+    new = replace(lst, website="https://changed.example.test", modified="2027-01-01T00:00:00")
+    proc.process(ChangeEvent("e1", "listing.upsert", lst.id, "2027-01-01T00:00:00", entity=new))
+    proc.process(ChangeEvent("e2", "listing.delete", lst.id, "2027-01-02T00:00:00"))
+    assert seen == [(1, 1), (1, 0)]
+
+
+def test_extraction_ignores_client_testimonials_and_big_numbers():
+    pages = {"https://www.testi.test/": page("Testi Co", """
+        <a href="/about/team/">Our team</a><p>Jane Roe, CEO, Some Client Foundation Listen Now</p>
+        <p>We have secured over $475 million in funding.</p><p>Global Transfer Pricing Strategies</p>"""),
+             "https://www.testi.test/about/team/": page("Team", "<p>Pat Doe, Managing Partner View Bio</p>")}
+    svc, *_ = make_service(pages=pages, robots={"www.testi.test": ""})
+    lst = listing_from_api(row(960, "Testi Co", CAT, "X", "Ohio", "", "x", website="https://www.testi.test/"))
+    res, _ = run(svc, lst, "research_company")
+    lead = [f.text for f in res.facts if f.topic == "leadership"]
+    assert lead == ["Pat Doe, Managing Partner"]
+    assert not [f for f in res.facts if f.topic == "pricing"]
+
+
+def test_menu_services_are_listed_when_the_body_is_thin():
+    html = ("<h1>Acme</h1><nav><a href='/services/audit'>Audit Services</a>"
+            "<a href='/services/tax'>Tax Planning</a></nav>")
+    svc, *_ = make_service(pages={"https://www.acme-test.test/": page("Acme", html)},
+                           robots={"www.acme-test.test": ""})
+    lst = listing_from_api(row(961, "Acme", CAT, "X", "Ohio", "", "x", website="https://www.acme-test.test/"))
+    res, _ = run(svc, lst, "research_company")
+    assert any("Audit Services" in f.text and "Tax Planning" in f.text for f in res.facts if f.topic == "services")
+
+
+def test_unresolvable_website_reports_listing_may_be_outdated():
+    svc, *_ = make_service()
+    def nxdomain(host):
+        raise OSError("no such host")
+    svc.fetcher.resolver = nxdomain
+    res, _ = run(svc, COV, "contact")
+    assert any("out of date" in x for x in res.limitations)

@@ -57,9 +57,13 @@ _BOOKING_HOSTS = ("calendly.com", "cal.com", "acuityscheduling.com", "youcanbook
                   "setmore.com", "zcal.co", "oncehub.com")
 _BOOK_TEXT = re.compile(r"\b(schedule|book|reserve)\b.{0,30}\b(consult|call|meeting|appointment|time|session)|"
                         r"free (initial )?(consultation|call)|discovery call|meet with", re.IGNORECASE)
-_PRICE = re.compile(r"\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|K|million|M))?|free (?:initial )?consult|"
-                    r"\b(?:flat|hourly|monthly|retainer|per[- ]hour|per[- ]month|fixed)[- ]?(?:fee|rate|basis)?\b|"
-                    r"\bpricing\b|\bour fees\b", re.IGNORECASE)
+_PRICE = re.compile(
+    r"(?:\bfees?\b|\bcosts?\b|\bpric(?:e|es|ed|ing)\b|\binvestment\b|\bstarting at\b|\bstarts at\b|"
+    r"\bretainers?\b|\brates?\b|\bbudgets? (?:of|from|starting))[^.\n]{0,60}\$\s?\d[\d,]*+(?:\.\d+)?"
+    r"(?!\s?(?:million|billion|M\b|B\b|,\d))|"
+    r"\$\s?\d[\d,]*(?:\.\d+)?\s?(?:/|per |an |a )\s?(?:hour|hr|month|mo|year|project|week)|"
+    r"free (?:initial )?(?:consult|call)|\b(?:flat|hourly|monthly|fixed)[- ](?:fee|rate)\b|\bour fees\b|"
+    r"\b(?:our|their) pricing\b|\bpricing (?:is|are|starts|varies|information|details|depends)\b", re.IGNORECASE)
 _CRED = re.compile(r"\b(CFRE|ACFRE|CPA|J\.?D\.?|MBA|PhD|Ph\.D|certified fund ?raising executive|"
                    r"certified (?:public accountant|nonprofit|grant)|AFP|Association of Fundraising "
                    r"Professionals|Giving USA|member of|accredited|board[- ]certified|"
@@ -77,6 +81,7 @@ _COVERAGE = re.compile(r"\b(nationwide|nationally|across the (?:u\.?s\.?|united 
 
 
 def name_tokens(name: str) -> list[str]:
+    name = re.split(r"\s[–—-]\s", name)[0]  # "Acme Consulting – Denver, CO" is just "Acme Consulting"
     toks = [t for t in re.findall(r"[a-z0-9]+", name.lower())]
     core = [t for t in toks if t not in GENERIC_NAME_WORDS and len(t) > 1]
     return core or toks
@@ -201,6 +206,12 @@ def extract_contacts(page: FetchedPage, company_id: int, website: str, *, simula
     return out
 
 
+def _title_only(raw: str) -> str:
+    raw = re.split(r"\b(?:View Bio|Read More|Learn More|Listen Now)\b", raw)[0]
+    m = re.match(rf"\s*({_TITLES})", raw)
+    return clean_text(m.group(1) if m else raw, 80)
+
+
 def extract_people(page: FetchedPage, company_id: int) -> list[tuple[str, str]]:
     """(name, title) pairs the page itself states. Conservative: both a name-shaped string and a
     recognised title word must appear together."""
@@ -209,7 +220,7 @@ def extract_people(page: FetchedPage, company_id: int) -> list[tuple[str, str]]:
     for line in lines:
         m = _PERSON_LINE.match(line)
         if m:
-            found.append((m.group(1).strip(), clean_text(m.group(2), 80)))
+            found.append((m.group(1).strip(), _title_only(m.group(2))))
             continue
         m = _PERSON_REV.match(line)
         if m:
@@ -218,7 +229,7 @@ def extract_people(page: FetchedPage, company_id: int) -> list[tuple[str, str]]:
         if re.fullmatch(_NAME, head or ""):
             m = re.match(rf"({_TITLES}[A-Za-z ,&/]*)", body)
             if m:
-                found.append((head, clean_text(m.group(1), 80)))
+                found.append((head, _title_only(m.group(1))))
     uniq: dict[str, str] = {}
     for n, t in found:
         if n.lower().split()[0] in {"our", "the", "meet", "contact", "about", "senior", "executive"}:
@@ -238,7 +249,9 @@ def extract_facts(page: FetchedPage, company_id: int, *, identity: str, topics: 
     def wants(t: str) -> bool:
         return not want or t in want
 
-    if wants("leadership"):
+    team_page = bool(re.search(r"team|about|leader|people|staff|who-we|our-story|bio|partners|principals|"
+                             r"founder|contact", urlsplit(page.final_url).path, re.IGNORECASE))
+    if wants("leadership") and team_page:  # never from home-page testimonials ("CEO, <client>")
         for name, title in extract_people(page, company_id):
             facts.append(_fact(company_id, "leadership", f"{name}, {title}", page, conf,
                                (("name", name), ("title", title))))
@@ -266,6 +279,16 @@ def extract_facts(page: FetchedPage, company_id: int, *, identity: str, topics: 
                         r"contact|menu|search|subscribe|follow|©|copyright|^services?$|our team|about|home",
                         h, re.IGNORECASE):
                     buckets["services"].append(h)
+        nav = []
+        for ln in page.links:
+            path = urlsplit(ln.url).path.lower()
+            lbl = clean_text(ln.text, 70)
+            if (re.search(r"/(?:services?|solutions?|what-we-do|practices?|capabilit\w*|expertise)/[^/]+", path)
+                    and 3 <= len(lbl) <= 60 and lbl.lower() not in {n.lower() for n in nav}
+                    and not re.search(r"read more|learn more|contact|view all|see all|^services?$", lbl, re.IGNORECASE)):
+                nav.append(lbl)
+        if len(nav) >= 2:  # server-rendered menus list the services even when the page body is script-driven
+            buckets["services"].append("Services listed on the site: " + "; ".join(nav[:8]))
         if page.meta_description:
             buckets["services"].append(page.meta_description)
     for topic, items in buckets.items():

@@ -233,6 +233,8 @@ class ChangeProcessor:
                  retry: RetryPolicy | None = None, clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], None] = time.sleep) -> None:
         self.cache, self.snapshot = cache, snapshot
+        # optional callback(old_listings, new_listings), e.g. to drop cached research for changed sites
+        self.on_listing_change: Callable[[list, list], None] | None = None
         self.ledger, self.audit, self.fetcher = ledger, audit, fetcher
         self.retry, self._clock, self._sleep = retry or RetryPolicy(), clock, sleep
         self.stats: dict[str, int] = {"reviews_processed": 0, "rating_changes": 0}
@@ -326,7 +328,9 @@ class ChangeProcessor:
             if lid not in listings:
                 self.ledger.entities[key] = {"modified": ev.modified, "deleted": True}
                 return self._log(ev, UNCHANGED, "already absent")
-            del listings[lid]
+            gone = listings.pop(lid)
+            if self.on_listing_change is not None:
+                self.on_listing_change([gone], [])
             reviews = tuple(r for r in self.snapshot.reviews if r.listing_id != lid)
             self.snapshot = replace(self.snapshot, listings=tuple(listings.values()),
                                     reviews=reviews, fetched_at=self._clock())
@@ -343,7 +347,10 @@ class ChangeProcessor:
         verdict = self._version_check(key, listing.modified or ev.modified, h)
         if verdict:
             return self._log(ev, verdict)
+        previous = listings.get(lid)
         listings[lid] = listing
+        if self.on_listing_change is not None:
+            self.on_listing_change([previous] if previous else [], [listing])
         self.snapshot = replace(self.snapshot, listings=tuple(sorted(listings.values(),
                                                                      key=lambda x: x.id)),
                                 fetched_at=self._clock())

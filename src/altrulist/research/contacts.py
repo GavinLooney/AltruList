@@ -72,7 +72,7 @@ def plan_contact(company_id: int, contacts: list[PublicContact], facts: list[Res
     # keep one of each value, max 5
     seen, out = set(), []
     for c in chans:
-        key = "booking" if c.kind == "booking" else c.value  # one scheduling link is enough
+        key = c.kind if c.kind in ("booking", "form") else c.value  # one scheduling link is enough
         if key not in seen:
             seen.add(key)
             out.append(c)

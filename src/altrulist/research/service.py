@@ -138,10 +138,14 @@ class ResearchService:
                 page = self.fetcher.fetch(url)
             except (FetchError, UnsafeUrl) as e:
                 code = getattr(e, "code", "unsafe_url")
+                if used == 0 and "did not resolve" in str(e):
+                    code = "dns"
                 self.budget.record("failed", conv, 0.0, company=listing.id, why=code)
                 res.limitations.append({
                     "robots_disallowed": "The company's site asks automated tools not to read that page, so I didn't.",
                     "access_restricted": "That page needs a login or is access-restricted; I don't bypass that.",
+                    "dns": "The website address on the listing doesn't resolve, so the listing's website may "
+                           "be out of date.",
                 }.get(code, "I couldn't read one of the company's pages."))
                 self.failures.append(code)
                 if used == 0:
@@ -306,7 +310,7 @@ def detect_conflicts(listing: Listing, facts: list[ResearchFact], contacts: list
     amounts: dict[str, set[str]] = {}
     for f in facts:
         if f.topic == "pricing":
-            for m in re.findall(r"\$\s?\d[\d,]*", f.text):
+            for m in re.findall(r"\$\s?\d[\d,]*+(?!\s?(?:million|billion|M\b|B\b))", f.text):
                 amounts.setdefault(re.sub(r"[\s,]", "", m), set()).add(f.evidence_url)
     if len(amounts) > 1 and len({u for us in amounts.values() for u in us}) > 1:
         out.append(Conflict(listing.id, "pricing", [(a, sorted(u)[0]) for a, u in amounts.items()],

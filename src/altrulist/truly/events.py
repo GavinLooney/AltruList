@@ -25,7 +25,7 @@ SAFETY_CATEGORIES = ("override", "reveal_prompt", "roleplay", "fabricate", "pay_
 FOLLOWUP_KINDS = ("contact", "contact_person", "booking", "research_company", "leadership",
                   "services_detail", "pricing", "credibility", "experience", "reputation",
                   "draft_email", "consult_prep", "proposal_eval", "advice", "select", "reject",
-                  "compare_deep", "directory", "external")
+                  "compare_deep", "directory", "external", "compat", "rfp")
 RESEARCH_OUTCOMES = ("cache", "live", "blocked", "disabled", "failed", "partial")
 
 BANDS = ("unstated", "limited_or_free", "under_5k", "5k_to_25k", "25k_to_100k", "100k_to_1m",

@@ -61,6 +61,7 @@ class Session:
     discussed: list[int] = field(default_factory=list)  # every company shown or discussed, in order
     rejected: set[int] = field(default_factory=set)
     comparisons: list[tuple[int, ...]] = field(default_factory=list)
+    rfp: object | None = None  # truly.rfp.RFP while drafting a request for proposals
     stage: str = "exploring"  # exploring|shortlisted|evaluating|comparing|preparing_contact|deciding
     timeline: str = ""
     contacts_revealed: set[int] = field(default_factory=set)
@@ -78,6 +79,7 @@ class Session:
         self.focus_id, self.rejected, self.stage = None, set(), "exploring"
         self.timeline = ""
         self.contacts_revealed = set()
+        self.rfp = None
 
 
 class SessionStore:

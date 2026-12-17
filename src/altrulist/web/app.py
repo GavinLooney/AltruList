@@ -26,6 +26,7 @@ from altrulist.admin import truly_dashboard
 from altrulist.common import Settings
 from altrulist.directory.changes import parse_webhook
 from altrulist.truly import Truly
+from altrulist.truly import rfp as rfpmod
 from altrulist.truly.insights import shared_intelligence, vendor_data_quality
 from altrulist.truly.session import SESSION_ID_RE
 
@@ -266,6 +267,14 @@ class WebApp:
                 reply = self.truly.handle(sid, msg)
             self.stats["chat"] += 1
             return _json(200, reply_payload(reply), cors)
+        if path == "/api/rfp":  # download the customer's own draft (never sent anywhere)
+            fmt = data.get("format") if data.get("format") in ("md", "html", "txt") else "md"
+            with self.lock:
+                s = self.truly.store.get(sid)
+                doc = rfpmod.render(s.rfp, fmt) if s is not None and s.rfp is not None else ""
+            if not doc:
+                return _err(404, "no_rfp", "There is no RFP draft in this conversation yet.", cors)
+            return _json(200, {"filename": f"AltruList-RFP.{fmt}", "format": fmt, "content": doc}, cors)
         if path == "/api/feedback":
             lid, helpful = data.get("listing_id"), data.get("helpful")
             if not (isinstance(lid, int) and not isinstance(lid, bool)

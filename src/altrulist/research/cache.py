@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
 from .models import DEFAULT_TTL_DAYS, Conflict, Evidence, PublicContact, ResearchFact
 
-SCHEMA = 1
+SCHEMA = 3  # bump when extraction rules change: older cached facts are discarded and re-researched
 
 
 @dataclass
@@ -181,6 +183,12 @@ class ResearchCache:
                 for t in topics:
                     c["fetched"].pop(t, None)  # type: ignore[union-attr]
 
+    def purge(self, cid: int) -> None:
+        """Forget everything stored about a company (its website changed or it was removed)."""
+        with self._lock:
+            if self.companies.pop(cid, None) is not None:
+                self.invalidations += 1
+
     # ---- reporting -----------------------------------------------------------------------
     def stats(self, today: date) -> dict[str, object]:
         n_facts = sum(len(c["facts"]) for c in self.companies.values())  # type: ignore[arg-type]
@@ -198,3 +206,36 @@ class ResearchCache:
                 "cache_hit_rate": round(self.hits / lookups, 3) if lookups else None,
                 "lookups": lookups, "invalidations": self.invalidations,
                 "simulated_evidence": sim}
+
+
+def _site(url: str) -> str:
+    return re.sub(r"^https?://(www\.)?", "", (url or "").strip().lower()).rstrip("/")
+
+
+def invalidate_for_changes(cache: ResearchCache, old: Iterable[object], new: Iterable[object]) -> int:
+    """Drop cached research that a listing change makes untrustworthy; returns companies touched.
+
+    Website changed -> everything for that company (the pages we read may belong to someone else now).
+    Categories / service area / city / region changed -> services and coverage topics.
+    Listing removed -> all research for it. Description-only edits don't affect retrieved facts."""
+    olds = {x.id: x for x in old}  # type: ignore[attr-defined]
+    news = {x.id: x for x in new}  # type: ignore[attr-defined]
+    touched = 0
+    for lid in olds.keys() - news.keys():
+        if cache.facts(lid) or cache.contacts(lid):
+            cache.purge(lid)
+            touched += 1
+    for lid, n in news.items():
+        o = olds.get(lid)
+        if o is None:
+            continue
+        if _site(o.website) != _site(n.website):
+            cache.purge(lid)  # facts from the previous website must not be shown for the new one
+            touched += 1
+        elif (tuple(o.categories), o.service_area, o.city, o.region) != (
+                tuple(n.categories), n.service_area, n.city, n.region):
+            cache.invalidate(lid, ["services", "coverage"])
+            touched += 1
+    if touched:
+        cache.save()
+    return touched

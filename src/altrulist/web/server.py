@@ -30,6 +30,7 @@ from altrulist.directory.sync import (
     incremental_sync,
     sync_directory,
 )
+from altrulist.research.cache import invalidate_for_changes
 from altrulist.research.factory import build_research
 from altrulist.truly import EventLog, MockLLM, Truly
 from altrulist.truly.events import DEFAULT_EVENT_LOG
@@ -125,6 +126,7 @@ def build_app(*, cache_path: Path | None, live: bool, branding_file: str | None,
     ledger, audit = ChangeLedger(), AuditLog()
     processor = ChangeProcessor(cache, loaded.snapshot, ledger, audit, None)
     ledger.seed_from(loaded.snapshot) if not ledger.entities else None
+    processor.on_listing_change = lambda old, new: invalidate_for_changes(stack.service.cache, old, new)
     pages = PageWatcher()
 
     def run_incremental() -> SyncReport:
@@ -138,6 +140,7 @@ def build_app(*, cache_path: Path | None, live: bool, branding_file: str | None,
         client = GeoDirClient(settings)
         snap, rep = sync_directory(cache, client.fetch_snapshot, slog)
         if snap is not None and rep.status == "ok":
+            invalidate_for_changes(stack.service.cache, processor.snapshot.listings, snap.listings)
             processor.snapshot = snap
             ledger.seed_from(snap)
             state.update(snap=snap, source="live")

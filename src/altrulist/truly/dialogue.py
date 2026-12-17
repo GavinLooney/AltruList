@@ -12,8 +12,9 @@ from datetime import date
 from altrulist.directory import DirectoryIndex, Match
 from altrulist.directory.search import _STATES
 
+from . import compat, nlu
 from . import followup as fup
-from . import nlu
+from . import rfp as rfpmod
 from .events import EventLog, band
 from .grounding import audit_reply, validate_intro
 from .knowledge import KnowledgeBase
@@ -81,6 +82,8 @@ class Reply:
     body: str = ""
     extras: tuple[str, ...] = ()  # notes shown once under result cards (shared limits, disclaimer)
     sources: tuple[tuple[str, str, str], ...] = ()  # (label, url, source type) behind the answer
+    table: dict[str, object] | None = None  # structured comparison for rich front-ends
+    rfp_ready: bool = False  # a downloadable RFP draft exists for this session
 
 
 _FOLLOWUP_OVERRIDES = {nlu.FIND, nlu.REFINE, nlu.UNRELATED, nlu.DETAIL, nlu.COMPARE, nlu.EXPLAIN,
@@ -114,6 +117,7 @@ class Truly(fup.FollowupMixin):
         self.index = index
         # Optional ResearchService (altrulist.research). None = Truly answers from the directory only.
         self.research = research
+        self.compat_config = compat.CompatConfig()
         self.research_enabled, self.research_search_enabled = research_enabled, research_search_enabled
         self.research_gate = research_gate
         self.external_leads = external_leads if external_leads is not None else _leads()
@@ -184,6 +188,10 @@ class Truly(fup.FollowupMixin):
             return self._plain(s, "session_limit", "This conversation has reached its length "
                                "limit. Please start a new one.")
         redacted, had_pii = redact_pii(clean)
+        rfp_reply = self._rfp_flow(s, redacted)
+        if rfp_reply is not None:
+            rfp_reply.needs = s.needs.summary()
+            return rfp_reply
         res = nlu.classify(redacted, index=self.index, extractor=self.extractor,
                            shown=s.last_results, pending_options=s.pending_options,
                            has_memory=not s.needs.is_empty)
@@ -211,6 +219,34 @@ class Truly(fup.FollowupMixin):
             reply.notes += ("pii_redacted",)
         reply.needs = s.needs.summary()
         return reply
+
+    def _rfp_flow(self, s: Session, text: str) -> Reply | None:
+        """RFP builder: starts on request, then owns the conversation until finished or cancelled."""
+        cur = s.rfp
+        if cur is not None and cur.active:  # type: ignore[attr-defined]
+            t = rfpmod.turn(cur, text)  # type: ignore[arg-type]
+            self.events.record("followup", kind="rfp", outcome="answered")
+            r = self._plain(s, "rfp", t.text, quick=() if t.done or t.cancelled else ("skip", "show draft", "cancel"))
+            r.rfp_ready = True
+            return r
+        if rfpmod.START.search(text) and not re.search(r"\bwhat (?:is|are)\b", text, re.IGNORECASE):
+            if cur is not None and not re.search(r"\b(?:new|another|start)\b", text, re.IGNORECASE):  # resume the draft
+                cur.active = True  # type: ignore[attr-defined]
+                r = self._plain(s, "rfp", "Let's continue your RFP.\n\n" + (rfpmod.current_question(cur)  # type: ignore[arg-type]
+                                                                          or "Say “done” to finish."),
+                                quick=("skip", "show draft", "cancel"))
+                r.rfp_ready = True
+                return r
+            s.rfp = rfpmod.start(s.needs, s.timeline)
+            self.events.record("followup", kind="rfp", outcome="answered")
+            r = self._plain(s, "rfp", "I'll help you build a request for proposals, one question at a time. "
+                            "I only draft it for you; I won't send it to anyone or contact any company. "
+                            "Say “skip” to leave something blank, “back” to redo an answer, or “cancel”.\n\n"
+                            + rfpmod.current_question(s.rfp),  # type: ignore[arg-type]
+                            quick=("skip", "show draft", "cancel"))
+            r.rfp_ready = True
+            return r
+        return None
 
     # ---- reply assembly ---------------------------------------------------------------
     def _plain(self, s: Session, kind: str, text: str, *, quick: tuple[str, ...] = (),

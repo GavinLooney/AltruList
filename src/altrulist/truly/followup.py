@@ -21,7 +21,7 @@ from ..directory.search import _STATES
 from ..research.contacts import ContactGuard, is_bulk_request, plan_contact
 from ..research.models import SOURCE_LABELS, ResearchFact, ResearchResult
 from ..research.planner import KIND_TOPICS, plan
-from . import nlu
+from . import compat, nlu
 from .guidance import (
     GENERAL_NOTE,
     PROPOSAL_CHECKLIST,
@@ -37,7 +37,25 @@ I = re.IGNORECASE
 
 COMPANY_KINDS = {"contact", "contact_person", "booking", "research_company", "leadership",
                  "services_detail", "pricing", "credibility", "experience", "reputation",
-                 "compare_deep", "select", "reject", "draft_email", "consult_prep", "proposal_eval"}
+                 "compare_deep", "select", "reject", "draft_email", "consult_prep", "proposal_eval", "compat"}
+_CRIT_WORDS = {
+    "services": r"services?|offerings?", "experience": r"experience|clients|nonprofit work|track record",
+    "specialization": r"special\w+|niche|expertise", "objectives": r"goals?|objectives?|campaign sizes?",
+    "size": r"organi[sz]ation size|our size|size of", "geography": r"location|geograph\w*|region|area|local|nearby|where",
+    "budget": r"budget|pric\w+|costs?|fees?|afford\w*|cheaper|expensive", "timeline": r"timeline|availab\w+|how soon|schedule",
+    "qualifications": r"qualif\w+|credentials?|certif\w+", "reviews": r"reviews?|ratings?",
+    "verification": r"verif\w+",
+}
+_CRIT_Q = re.compile(r"\b(?:which|who|both|each|they|the two|these|them)\b", I)
+
+
+def criterion_in(text: str) -> str | None:
+    for k, rx in _CRIT_WORDS.items():
+        if re.search(rf"\b(?:{rx})\b", text, I):
+            return k
+    return None
+
+
 IMPLICIT_FOCUS_OK = {"contact", "contact_person", "booking", "draft_email", "consult_prep",
                      "proposal_eval", "leadership", "pricing"}
 
@@ -58,6 +76,12 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         r"(?=.*\b(?:proposal|quote|estimate|engagement letter|contract|statement of work|bid)\b)"
         r"(?=.*(?:evaluat|review|look at|received|got|sent|fair|reasonable|red flag|check|assess|"
         r"should (?:i|we) sign|is (?:this|it)|good|what (?:should|to) look))", I)),
+    ("compat", re.compile(
+        r"\bcompatib\w*|\b(?:good|right|best|perfect) (?:fit|match) for (?:us|our|my)\b|"
+        r"\bhow well (?:does|do|would)\b.{0,50}\b(?:fit|match|suit|meet)\b|"
+        r"\b(?:does|would|will|can)\b.{1,50}\b(?:fit|match|suit|meet)\b.{0,20}\b(?:our|my) (?:needs|goals?|"
+        r"requirements|budget|organization)\b|\bsuitab\w+ for (?:us|our)\b|\bassess\b.{0,30}\bfit\b|"
+        r"\bis (?:this|it|that|\w[\w &.']{2,40}) (?:a )?(?:good|right|strong) (?:fit|match|choice) for\b", I)),
     ("booking", re.compile(
         r"\b(?:schedul|book|arrang|set up)\w*\b.{0,30}\b(?:consult|call|meeting|appointment|session|"
         r"discovery|time)|how (?:can|do|could) (?:i|we) (?:schedule|book)|\b(?:free )?consultation\b", I)),
@@ -117,7 +141,7 @@ _OTHER = re.compile(r"\b(?:the )?other (?:company|firm|consultant|one|provider)\
 _ABBR = {v: k for k, v in _STATES.items()}
 _KINDS = {"contact", "contact_person", "booking", "research_company", "leadership", "services_detail",
           "pricing", "credibility", "experience", "reputation", "draft_email", "consult_prep",
-          "proposal_eval", "advice", "select", "reject", "compare_deep", "directory", "external"}
+          "proposal_eval", "advice", "select", "reject", "compare_deep", "directory", "external", "compat"}
 
 
 @dataclass
@@ -216,6 +240,10 @@ def detect(text: str, s: Session, index: DirectoryIndex, ex: nlu.Extracted | Non
             kind = k
             break
     new_search = bool(ex and (ex.services or ex.intent))
+    if s.comparisons and _CRIT_Q.search(text) and criterion_in(text) and kind not in ("draft_email", "consult_prep",
+            "proposal_eval", "contact", "contact_person", "booking", "select", "reject") \
+            and resolve_company(text, s, index).signal not in ("name", "ordinal", "place") and not re.search(r"\b(?:search|find|looking for)\b", text, I):
+        return FollowUp("compare_deep", list(s.comparisons[-1]), signal="focus")  # a question about one comparison criterion
     if is_bulk_request(text) and not kind:
         return FollowUp("contact", signal="none")  # refused later; never resolved to one company
     if kind == "external":
@@ -309,7 +337,7 @@ class FollowupMixin:
         handler = {"contact": self._contact, "contact_person": self._contact, "booking": self._contact,
                    "draft_email": self._draft, "consult_prep": self._consult_for,
                    "proposal_eval": self._proposal_for, "select": self._select, "reject": self._reject,
-                   "compare_deep": self._compare_deep}.get(fu.kind, self._about)
+                   "compare_deep": self._compare_deep, "compat": self._compat}.get(fu.kind, self._about)
         reply = handler(s, fu, lst, text)  # type: ignore[operator]
         self.events.record("followup", kind=k, outcome="refused" if reply.kind == "refused" else "answered")
         return reply
@@ -420,7 +448,11 @@ class FollowupMixin:
             lines.append("Reviews on AltruList: " + (f"{p.rating_count} review(s), average {p.rating:.1f}/5."
                                                       if p.rating_count else "none yet (that is not a mark against them)."))
             if kind in {"credibility", "reputation", "experience"}:
+                if res is not None and not res.simulated:
+                    rec = compat.enrich(rec, facts)  # validated research enriches (never inflates) credibility
                 lines.append(f"Credibility assessment (separate from fit): {rec.credibility.summary}.")
+                for e in rec.credibility.independent_evidence[-3:]:
+                    lines.append(f"  - {e}")
                 if not ind and not rec.credibility.independent_evidence:
                     lines.append("  Nothing independent has confirmed the company's own claims, so treat them "
                                  "as claims until you've checked references.")
@@ -568,38 +600,59 @@ class FollowupMixin:
         self._remember(s, ids)
         s.comparisons.append(tuple(ids))
         s.stage = "comparing"
-        lines = ["Evidence-based comparison (each line says where it comes from):"]
+        only = criterion_in(text) if s.comparisons and len(s.comparisons) > 0 else None
+        cmps = []
         for r in recs:
-            x, res2 = r.listing, results.get(r.listing.id)
-            lines.append(f"\n{x.name} ({r.fit_label} for your needs; credibility is assessed separately)")
-            lines.append(f"  Services (listing): {', '.join(x.categories) or 'none listed'}"
-                         + (f"; {x.location}" if x.location else ""))
-            lines.append(f"  Credibility: {r.credibility.summary}")
-            if res2 and res2.facts:
-                off = [f for f in res2.facts if f.source_type == "official"
-                       and f.topic in ("services", "clients", "case_studies", "credentials", "pricing")]
-                ind = [f for f in res2.facts if f.source_type == "independent"]
-                if off:
-                    lines.append("  Company's own statements (unverified):")
-                    lines.extend(self._fact_lines(off, 2))
-                lines.append(f"  Independent sources found: {len(ind)}" + (
-                    "" if ind else " (none, so the differences rest on the listing and the company's own words)"))
-            else:
-                lines.append("  No additional research available.")
-            p = r.profile
-            lines.append("  Reviews: " + (f"{p.rating_count} review(s), avg {p.rating:.1f}/5 [reviewer opinions]"
-                                          if p.rating_count else "none yet"))
+            rr = results.get(r.listing.id)
+            facts = rr.facts if rr else []
+            if rr is not None and not rr.simulated:
+                r = compat.enrich(r, facts)
+            cmps.append(compat.assess(r, s.needs, facts, timeline=s.timeline, config=self.compat_config))
+        lines = ["Side-by-side comparison for your needs (each line says where the evidence comes from):", ""]
+        crit = [only] if only in compat.CRITERIA else list(compat.CRITERIA)
+        for k in crit:
+            lines.append(compat.LABELS[k] + ":")
+            for c in cmps:
+                cr = c.get(k)
+                lines.append(f"  {c.name}: {compat.ICON[cr.status]} - {cr.detail} [{cr.source}]")
         lines.append("")
-        if s.needs.budget:
-            lines.append("Neither company's pricing is established, so I can't say which fits your "
-                         f"{s.needs.budget.describe()} budget; ask each for a written quote.")
+        lines.extend(compat.strengths_and_gaps(cmps))
+        lines.append("")
+        for c in cmps:
+            lines.append(f"{c.name}: {c.summary}.")
+        table = {"names": [c.name for c in cmps], "ids": [c.listing_id for c in cmps],
+                       "rows": [{"label": compat.LABELS[k], "values": [
+                           f"{compat.ICON[c.get(k).status]}: {c.get(k).detail}" for c in cmps]} for k in crit],
+                       "differences": compat.strengths_and_gaps(cmps), "links": [r.listing.url for r in recs]}
+        lines.append("")
         lines.append("I can't say one is 'better': that depends on references and a proposal for your project.")
         for r in results.values():
             lines.extend(self._status_note(r))
         lines.append("")
         lines.extend(f"Listing: {r.listing.url}" for r in recs)
         urls = [r.listing.url for r in recs] + [f.evidence_url for rr in results.values() if rr for f in rr.facts]
-        return self._finish(s, "compare_deep", "", "\n".join(dict.fromkeys(lines)), extra_urls=tuple(urls))
+        reply = self._finish(s, "compare_deep", "", "\n".join(dict.fromkeys(lines)), extra_urls=tuple(urls))
+        reply.table = table
+        reply.quick_replies = ("How do they compare on budget?", "Which has more nonprofit experience?",
+                               "Draft an introductory email")
+        return reply
+
+    def _compat(self, s: Session, fu: FollowUp, lst: Listing, text: str):
+        rec = self._rec_for(s, lst.id)
+        res = self._research_for(s, lst, "research_company")
+        self._remember(s, [lst.id], focus=lst.id)
+        if rec is None:
+            return self._plain(s, "clarify_company", "I couldn't assess that company.")
+        facts = res.facts if res else []
+        if res is not None and not res.simulated:
+            rec = compat.enrich(rec, facts)
+        c = compat.assess(rec, s.needs, facts, timeline=s.timeline, config=self.compat_config)
+        lines = [compat.render_assessment(c)]
+        lines.extend(self._status_note(res))
+        lines.append("")
+        lines.append("Source links: " + " | ".join(u for _, u, _ in self._sources(res, lst)[:4]))
+        return self._reply(s, "compat", lines, lst, res, quick=("Who should I contact?",
+                           "Compare it with another company", "What questions should I ask them?"))
 
     def external_block(self, s: Session) -> list[str]:
         """Lines describing providers found OUTSIDE the directory (clearly labelled), or notes."""
