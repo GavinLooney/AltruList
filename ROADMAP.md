@@ -8,6 +8,12 @@ verification. Retained for later: project marketplace, AI-powered RFP distributi
 apps, annual AltruList Excellence Awards (FUTURE_FEATURES.md). Next development candidate: Letitia in local, human-supervised,
 zero-recurring-cost mode (docs/LETITIA_PLAN.md). Any recurring expense needs separate approval.
 
+## Founding Member acquisition (set 2026-12-17)
+- Done locally: Letitia funnel DB, dashboard/report CLI, milestone + coverage reports, unsent draft/engagement
+  templates, verified credibility registry (see docs/FOUNDING_MEMBER_PROGRAM.md).
+- Next (needs owner approval): offer terms and $49/$50 pricing; Chris's sender account + CAN-SPAM details;
+  WordPress staging to implement the 6-month trial; then supervised prospect research (L2) and first drafts.
+
 ## History (earlier phases)
 
 Each phase needs owner review before the next begins. No live-system change, deploy, payment,

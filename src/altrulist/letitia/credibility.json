@@ -1,0 +1,38 @@
+[
+ {
+  "id": "fulcrum",
+  "claim": "Founder and CEO of Fulcrum Nonprofit Leadership",
+  "source": "https://www.fulcrumleader.com",
+  "status": "self-stated, primary source"
+ },
+ {
+  "id": "firm_role",
+  "claim": "Chief Strategy Officer at Covenant Philanthropic Solutions",
+  "source": "https://covenantfirm.com/about-us",
+  "status": "primary + third-party (OCBJ advertorial 2026-05-25); title suffix inconsistent (Managing Partner vs Managing Director) so omitted"
+ },
+ {
+  "id": "books",
+  "claim": "Author of The Five Tool Fundraiser, 365 Nonprofit Leadership Lessons and 365 Fundraising Truisms",
+  "source": "https://www.fulcrumleader.com",
+  "status": "self-stated only; no publisher/retail page verified"
+ },
+ {
+  "id": "experience",
+  "claim": "Nearly three decades in fundraising consulting and nonprofit leadership",
+  "source": "https://www.fulcrumleader.com",
+  "status": "self-stated, primary source"
+ },
+ {
+  "id": "ccs",
+  "claim": "Spent 25 years as a senior leader at CCS Fundraising",
+  "source": "https://covenantfirm.com/about-us",
+  "status": "self-stated on two primary pages"
+ },
+ {
+  "id": "clients",
+  "claim": "Has advised hundreds of nonprofit organizations",
+  "source": "https://www.fulcrumleader.com",
+  "status": "self-stated, primary source"
+ }
+]

@@ -27,6 +27,13 @@ approval. Letitia is the next development priority, local and human-supervised f
 contacting prospects, purchasing services or enabling paid APIs still requires explicit authorization. Retain: project
 marketplace, AI-powered RFP distribution, personalized accounts, mobile apps, annual AltruList Excellence Awards.
 
+## Founding Member acquisition (2026-12-17; proposal, owner approval required)
+Letitia's primary metric is **registrations and completed vendor listings**, not outreach volume. Proposed
+Founding Member offer (6 months complimentary, no card, no auto-charge, then $5/mo or $50/yr) is documented in
+docs/FOUNDING_MEMBER_PROGRAM.md and must be approved before any production change or external message.
+Credibility statements about Christopher Looney may only use facts in `letitia/credibility.json` (each sourced);
+never invent credentials. Funnel/reports: `python -m altrulist.letitia`. Drafts are unsent and need his approval.
+
 ## Workstreams
 1. Subscriptions: add $5/month; keep $50/year with $60 crossed out, savings $10 (~17%). Stripe.
 2. Truly AI: concierge grounded ONLY in verified directory listings (Python + Anthropic API).

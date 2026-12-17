@@ -77,3 +77,18 @@ Spam/deliverability and legal exposure (small batches, opt-out honored, no purch
 (sources and human approval for every claim); duplicate or inappropriate outreach (de-dup, suppression, review queue); scope
 creep into paid services (any recurring cost needs separate approval); data privacy (store only public business information;
 local, git-ignored files; no personal data beyond published business contacts).
+
+
+## Founding Member Acquisition (added 2026-12-17)
+Letitia's primary metric is now **successful registrations and completed vendor listings**, not
+prospects collected or drafts written. See docs/FOUNDING_MEMBER_PROGRAM.md (proposal; unapproved).
+
+Implemented locally (no network, no sends, $0): `letitia/funnel.py` (SQLite prospect DB with 12 funnel
+stages, dedupe by domain/name incl. against the directory snapshot, suppression/unsubscribe, approval and
+no-backwards-move gates, trial dates, attribution), `letitia/reports.py` (funnel dashboard, trial
+expirations, actual vs assumption-based projected recurring revenue, category/state coverage,
+100/250/500/1000/2500 milestones, nonprofit participation and traffic tracked as separate manual metrics),
+`letitia/drafts.py` (unsent vendor/nonprofit drafts built only from sourced facts; nine engagement
+templates; verified credibility registry in `credibility.json`). CLI: `python -m altrulist.letitia`.
+Drafts cannot be ready-to-send while terms/postal address/unsubscribe placeholders are unresolved.
+Not implemented: email sending, prospect discovery crawlers, WordPress registration sync (needs staging).
