@@ -12,8 +12,14 @@ from dataclasses import dataclass, field
 from altrulist.directory import DirectoryIndex
 from altrulist.directory.search import STOPWORDS, stem, tokenize
 
-from .needs import Budget, Needs
+from .needs import Budget, Goal, Needs
 from .site_facts import asks_for_categories, match_fact
+from .taxonomy import (
+    FAMILIES,
+    detect_family,
+    detect_specialties,
+    infer_specialties,
+)
 from .text import detect_manipulation
 
 # ---- intents ----------------------------------------------------------------------------
@@ -68,8 +74,6 @@ _ADD_MODE = re.compile(r"\b(also|as well|in addition|additionally|and another|an
                        r"on top of that|plus)\b", re.IGNORECASE)
 
 # ---- needs vocabulary ----------------------------------------------------------------
-_AMOUNT = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|thousand|m|million)?\b|"
-                     r"\b(\d[\d,]*(?:\.\d+)?)\s?(k|thousand)\b", re.IGNORECASE)
 _LIMITED = re.compile(r"\b(limited|small|tight|low|shoestring|modest|minimal) budget\b|can'?t afford|"
                       r"cannot afford|not much (money|budget)|on a budget|affordable|inexpensive|"
                       r"cheap(ly)?|low[- ]cost|bootstrapp", re.IGNORECASE)
@@ -127,27 +131,85 @@ class Extracted:
     urgency: str | None = None
     ambiguous: list[str] = field(default_factory=list)  # partially matched categories
     add_mode: bool = False
+    intent: str | None = None  # service family implied by the customer's goal
+    goal: Goal | None = None
+    specialties: list[str] = field(default_factory=list)
+    inferred_specialties: list[str] = field(default_factory=list)
+    role: str | None = None  # "consultant" etc.: how they want help, never a service
+    clarifying_question: str | None = None  # validated model-written question (optional)
 
 
-def _parse_budget(t: str) -> Budget | None:
+_AMOUNT_ALL = re.compile(
+    r"\$\s?(?P<n1>\d[\d,]*(?:\.\d+)?)\s?(?P<u1>k|thousand|m|mm|million)?\b|"
+    r"\b(?P<n2>\d[\d,]*(?:\.\d+)?)\s?(?P<u2>k|thousand|million|dollars|bucks)\b|"
+    r"\bbudget\b[^\d$.]{0,14}(?P<n3>\d[\d,]*(?:\.\d+)?)\b", re.IGNORECASE)
+_GOAL_CUE = re.compile(
+    r"\b(raise|raising|raised|goal|target|campaign (of|for)|endowment|capital campaign|"
+    r"fundrais\w+ (of|goal)|reach|bring in|secure|need to raise)\b", re.IGNORECASE)
+_BUDGET_CUE = re.compile(
+    r"\b(budget|afford|spend|spending|pay|paying|fee|fees|retainer|invest|investment|cost|"
+    r"up to|no more than|at most|under|within|allocate\w*|set aside|for (the |a )?(consult\w*|"
+    r"help|services?|firm|agency|vendor|provider))\b", re.IGNORECASE)
+
+
+def _amount(m: re.Match[str]) -> float | None:
+    num = (m.group("n1") or m.group("n2") or m.group("n3") or "").replace(",", "")
+    unit = (m.group("u1") or m.group("u2") or "").lower()
+    try:
+        return float(num) * (1000 if unit in {"k", "thousand"} else
+                             1_000_000 if unit in {"m", "mm", "million"} else 1)
+    except ValueError:
+        return None
+
+
+def parse_money(t: str) -> tuple[Goal | None, Budget | None]:
+    """Split dollar amounts into a fundraising GOAL (what they want to raise) and a BUDGET (what
+    they can pay for help). "Raise $1 million ... budget of $10,000" yields both, never a mix-up."""
+    goal: Goal | None = None
+    budget: Budget | None = None
     if _PROBONO.search(t):
-        return Budget("pro_bono")
-    if _FLEX.search(t):
-        return Budget("flexible")
-    m = _AMOUNT.search(t)
-    if m:
-        num = (m.group(1) or m.group(3) or "").replace(",", "")
-        unit = (m.group(2) or m.group(4) or "").lower()
-        try:
-            amt = float(num) * (1000 if unit in {"k", "thousand"} else
-                                1_000_000 if unit in {"m", "million"} else 1)
-        except ValueError:
-            return None
-        if 50 <= amt <= 50_000_000:
-            return Budget("amount", int(amt))
-    if _LIMITED.search(t):
-        return Budget("limited")
-    return None
+        budget = Budget("pro_bono")
+    elif _FLEX.search(t):
+        budget = Budget("flexible")
+    for m in _AMOUNT_ALL.finditer(t):
+        amt = _amount(m)
+        if amt is None or not 50 <= amt <= 50_000_000_000:
+            continue
+        before = t[max(0, m.start() - 45):m.start()]
+        after = t[m.end():m.end() + 25]
+        # nearest cue wins; "budget" attached to the amount itself is a budget cue
+        g = list(_GOAL_CUE.finditer(before))
+        b = list(_BUDGET_CUE.finditer(before)) + list(_BUDGET_CUE.finditer(after[:14])) + (
+            [m] if m.group("n3") else [])
+        g_pos = g[-1].end() if g else -1
+        b_pos = max([x.end() for x in b if x is not m] + ([m.start()] if m.group("n3") else []),
+                    default=-1)
+        if g and g_pos > b_pos:
+            goal = goal or Goal("raise_funds", int(amt))
+        elif b:
+            if budget is None or budget.kind != "amount":
+                budget = Budget("amount", int(amt))
+        elif amt >= 500_000:
+            goal = goal or Goal("raise_funds", int(amt))  # too large to be a consulting fee
+        elif budget is None:
+            budget = Budget("amount", int(amt))
+    if budget is None and _LIMITED.search(t):
+        budget = Budget("limited")
+    return goal, budget
+
+
+# Words that never describe a needed service, however rare they are in vendor profiles.
+_GENERIC_WORDS = frozenset({
+    "consultant", "consultants", "consulting", "consultancy", "expert", "experts", "professional",
+    "professionals", "firm", "agency", "company", "vendor", "provider", "providers", "help",
+    "helps", "right", "best", "good", "located", "location", "based", "fit", "raise", "raising",
+    "looking", "find", "need", "needs", "want", "support", "assist", "assistance", "service",
+    "services", "work", "working", "team", "organization", "organisation", "nonprofit",
+    "nonprofits", "charity", "us", "our", "we", "you", "your", "can", "will", "get", "make",
+    "someone", "somebody", "anyone", "something", "recommend", "suggest", "goal", "money",
+    "funds", "million", "thousand", "dollars", "southern", "northern", "eastern", "western",
+    "central", "area", "region", "state", "city", "county", "near", "around", "within"})
+MAX_KEYWORD_DOC_FRACTION = 0.10  # a word used by >10% of profiles can't tell vendors apart
 
 
 class RuleBasedExtractor:
@@ -158,7 +220,9 @@ class RuleBasedExtractor:
         ex = Extracted(add_mode=bool(_ADD_MODE.search(text)))
         places, rest = self.index.extract_locations(text)
         ex.locations = places
-        ex.budget = _parse_budget(text)
+        ex.goal, ex.budget = parse_money(text)
+        ex.role = next((r for r in ("consultant", "agency", "firm", "freelancer", "contractor")
+                        if re.search(rf"\b{r}s?\b", text.lower())), None)
         low = text.lower()
         for name, pat in _PREFS:
             if pat.search(text):
@@ -200,7 +264,21 @@ class RuleBasedExtractor:
             return min(ps) if ps else 99
 
         ex.services = sorted(keep, key=lambda n: (position(n), n))[:3]
-        if not ex.services and allow_ambiguous:
+        fam = detect_family(text)
+        if fam is not None and ex.services and not set(ex.services) <= set(fam.core):
+            fam = None  # the customer named a specific service outside the family: honor it
+        partial_cands = [n for n, cov, _ in cands if cov >= 0.5]
+        if (fam is not None and not ex.services and len(partial_cands) >= 2 and not ex.goal
+                and not ex.specialties and not re.search(r"consult|\brais|campaign|donor", text,
+                                                          re.IGNORECASE)):
+            fam = None  # a bare, ambiguous word: ask which kind rather than guess
+        if fam is not None:
+            ex.services = []  # a goal phrase ("raise $1M") maps to a service family, not keywords
+            ex.intent = fam.key
+            ex.specialties = detect_specialties(fam, text)
+            ex.inferred_specialties = [x for x in infer_specialties(fam, ex.goal.amount_usd
+                                       if ex.goal else None) if x not in ex.specialties]
+        if not ex.services and not ex.intent and allow_ambiguous:
             partial = [n for n, cov, _ in cands if cov >= 0.5]
             ex.ambiguous = partial[:6] if len(partial) >= 2 else []
             if len(partial) == 1:
@@ -208,12 +286,16 @@ class RuleBasedExtractor:
         # leftover topical words become keywords (display forms)
         covered = set().union(*(infos.get(n, set(self.index._cat_phrases.get(n, [])))
                                 for n in ex.services)) if ex.services else set()
-        words = re.findall(r"[a-z0-9]+", re.sub(r"\$\s?[\d,.]+\s?(k|m)?", " ", rest.lower()))
+        words = re.findall(r"[a-z0-9]+", re.sub(r"\$\s?[\d,.]+\s?(k|m|million|thousand)?", " ",
+                                                rest.lower()))
         ex.keywords = []
         for w in words:
             st = stem(w)
             toks = tokenize(w)
-            if (w in _NEED_WORDS or not toks or st in covered or w in CAUSES
+            if (w in _NEED_WORDS or w in _GENERIC_WORDS or not toks or st in covered
+                    or w in CAUSES
+                    or (ex.intent is not None and self.index.doc_fraction(w) > 0)
+                    or self.index.doc_fraction(w) > MAX_KEYWORD_DOC_FRACTION
                     or w in {t for o in ORG_TYPES for t in o.split()} or len(w) < 3
                     or w.isdigit()):
                 continue
@@ -223,13 +305,43 @@ class RuleBasedExtractor:
 
 
 def apply_extracted(needs: Needs, ex: Extracted, *, replace_topic: bool) -> None:
-    """Merge newly extracted information into the session's working memory."""
-    if ex.services or ex.keywords:
+    """Merge newly extracted information into the session's working memory.
+
+    The primary service intent persists across turns. Location, budget, size and preference
+    messages refine it; only a message that names a different service (or goal) replaces it, and
+    then the old goal, specialties and consulting budget are dropped with it."""
+    topical = bool(ex.services or ex.keywords or ex.intent)
+    if topical:
         if replace_topic and not ex.add_mode:
+            had_topic = needs.has_topic
+            new_intent = ex.intent if not ex.services else None
+            changed = had_topic and (
+                (ex.services and set(ex.services) != set(needs.services))
+                or (new_intent != needs.intent and (new_intent or not ex.services))
+                or (not ex.services and not ex.intent and bool(ex.keywords)))
+            if changed:
+                needs.goal, needs.specialties, needs.inferred_specialties = None, [], []
+                if not ex.budget:
+                    needs.budget = None
             needs.services, needs.keywords = list(ex.services), list(ex.keywords)
+            needs.intent = new_intent
         else:
             needs.services += [s for s in ex.services if s not in needs.services]
             needs.keywords += [k for k in ex.keywords if k not in needs.keywords]
+            if ex.intent and not needs.intent and not needs.services:
+                needs.intent = ex.intent
+    if ex.goal:
+        needs.goal = ex.goal
+    for sp in ex.specialties:
+        if sp not in needs.specialties:
+            needs.specialties.append(sp)
+    if needs.intent in FAMILIES:
+        needs.inferred_specialties = [
+            x for x in infer_specialties(FAMILIES[needs.intent],
+                                         needs.goal.amount_usd if needs.goal else None)
+            if x not in needs.specialties]
+    else:
+        needs.inferred_specialties = []
     if ex.locations:
         needs.locations = list(ex.locations)
     if ex.budget:
@@ -329,7 +441,7 @@ def classify(text: str, *, index: DirectoryIndex, extractor: RuleBasedExtractor,
         return IntentResult(ABOUT_TRULY)
     refs = resolve_references(text, index, shown)
     ex = extractor.extract(text)
-    topical = bool(ex.services or ex.keywords or ex.ambiguous)
+    topical = bool(ex.services or ex.keywords or ex.ambiguous or ex.intent)
     if _VAGUE.match(text):
         return IntentResult(FIND, extracted=ex)
     if _OFFTOPIC.search(text) and not _HELP_VERBS.search(text):
@@ -344,27 +456,27 @@ def classify(text: str, *, index: DirectoryIndex, extractor: RuleBasedExtractor,
     if asks_for_categories(text):
         return IntentResult(CATEGORIES)
     fm = match_fact(text)
-    if fm and (fm.score >= 3 or not (ex.services or refs)):
+    if fm and (fm.score >= 3 or not (ex.services or ex.intent or refs)):
         return IntentResult(SITE_HELP, fact_id=fm.fact.id)
-    if _COMPARE.search(text) and (refs or len(shown) >= 2):
-        return IntentResult(COMPARE, refs=refs, extracted=ex)
+    if _COMPARE.search(text) and (refs or len(shown) >= 2 or not (ex.services or ex.intent)):
+        return IntentResult(COMPARE, refs=refs, extracted=ex)  # handler asks for two providers
     if _EXPLAIN.search(text) and (refs or shown):
         return IntentResult(EXPLAIN, refs=refs, extracted=ex)
-    if refs and (_DETAIL.search(text) or not ex.services):
+    if refs and (_DETAIL.search(text) or not (ex.services or ex.intent)):
         return IntentResult(DETAIL, refs=refs, extracted=ex)
-    if (shown and _HELP_VERBS.search(text) and ex.keywords and not (ex.services or ex.ambiguous)
+    if (shown and _HELP_VERBS.search(text) and ex.keywords and not (ex.services or ex.ambiguous or ex.intent)
             and not (ex.locations or ex.budget or ex.preferences or ex.org_size)
             and not _REFINE.search(text)):
         return IntentResult(FIND, refs=refs, extracted=ex)  # a new, unrecognised request
     if shown and (_REFINE.search(text) or (
-            not (ex.services or ex.ambiguous) and (ex.locations or ex.budget or ex.preferences
-                                                   or ex.org_size or ex.cause_terms
-                                                   or ex.keywords))):
+            not (ex.services or ex.ambiguous or ex.intent) and (
+                ex.locations or ex.budget or ex.goal or ex.preferences or ex.org_size
+                or ex.cause_terms or ex.keywords))):
         return IntentResult(REFINE, refs=refs, extracted=ex)
-    if has_memory and not (ex.services or ex.ambiguous) and (
-            ex.locations or ex.budget or ex.preferences or ex.org_size):
+    if has_memory and not (ex.services or ex.ambiguous or ex.intent) and (
+            ex.locations or ex.budget or ex.goal or ex.preferences or ex.org_size):
         return IntentResult(REFINE, refs=refs, extracted=ex)
-    loose_only = ex.keywords and not (ex.services or ex.ambiguous) and not _HELP_VERBS.search(text)
+    loose_only = ex.keywords and not (ex.services or ex.ambiguous or ex.intent) and not _HELP_VERBS.search(text)
     # only loose words and no request verb: search only if the directory knows them
     if loose_only and index.search(" ".join(ex.keywords), limit=1).status != "ok":
         return IntentResult(UNRELATED, extracted=ex)

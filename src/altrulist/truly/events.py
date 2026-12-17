@@ -20,7 +20,30 @@ DEMAND_REASONS = ("empty_category", "no_match", "out_of_area", "thin_results")
 FEEDBACK_REASONS = ("irrelevant", "wrong_location", "too_expensive", "not_enough_info",
                     "outdated", "other", "helpful")
 SAFETY_CATEGORIES = ("override", "reveal_prompt", "roleplay", "fabricate", "pay_to_rank",
-                     "harvest_contacts", "guarantee")
+                     "harvest_contacts", "guarantee", "bulk_contacts", "injection_content")
+
+FOLLOWUP_KINDS = ("contact", "contact_person", "booking", "research_company", "leadership",
+                  "services_detail", "pricing", "credibility", "experience", "reputation",
+                  "draft_email", "consult_prep", "proposal_eval", "advice", "select", "reject",
+                  "compare_deep", "directory", "external")
+RESEARCH_OUTCOMES = ("cache", "live", "blocked", "disabled", "failed", "partial")
+
+BANDS = ("unstated", "limited_or_free", "under_5k", "5k_to_25k", "25k_to_100k", "100k_to_1m",
+         "over_1m")
+
+
+def band(amount: int | None, kind: str | None = None) -> str:
+    """Coarse money band; exact figures are never stored."""
+    if kind in {"limited", "pro_bono"}:
+        return "limited_or_free"
+    if not amount:
+        return "unstated"
+    for limit, name in ((5_000, "under_5k"), (25_000, "5k_to_25k"), (100_000, "25k_to_100k"),
+                        (1_000_000, "100k_to_1m")):
+        if amount < limit:
+            return name
+    return "over_1m"
+
 
 _SCHEMAS: dict[str, dict[str, Callable[[object], bool]]] = {
     "demand": {
@@ -41,7 +64,24 @@ _SCHEMAS: dict[str, dict[str, Callable[[object], bool]]] = {
         "helpful": lambda v: isinstance(v, bool),
         "reason": lambda v: v in FEEDBACK_REASONS,
     },
+    "requirement": {  # what customers ask for, in coarse bands only
+        "category": lambda v: isinstance(v, str) and len(v) <= 80,
+        "region": lambda v: isinstance(v, str) and len(v) <= 40,
+        "org_size": lambda v: v in ("small", "medium", "large", "unstated"),
+        "budget_band": lambda v: v in BANDS,
+        "goal_band": lambda v: v in BANDS,
+        "urgent": lambda v: isinstance(v, bool),
+    },
     "safety": {"category": lambda v: v in SAFETY_CATEGORIES},
+    "followup": {  # what customers ask about after seeing results (no text, no company names)
+        "kind": lambda v: v in FOLLOWUP_KINDS,
+        "outcome": lambda v: v in ("answered", "needs_clarification", "refused", "no_context"),
+    },
+    "research": {
+        "level": lambda v: isinstance(v, int) and 1 <= v <= 4,
+        "outcome": lambda v: v in RESEARCH_OUTCOMES,
+        "topics": lambda v: isinstance(v, int) and 0 <= v <= 12,
+    },
     "site_question": {"topic": lambda v: isinstance(v, str) and len(v) <= 40},
 }
 
@@ -117,6 +157,14 @@ class EventLog:
                 "clarified": sum(1 for e in rec if e.get("clarified")),
                 "avg_results": round(sum(int(e["n_results"]) for e in rec) / len(rec), 2)  # type: ignore[call-overload]
                 if rec else None}
+
+    def requirements_summary(self) -> dict[str, object]:
+        req = [e for e in self.events if e["type"] == "requirement"]
+        def dist(key: str) -> list[tuple[str, int]]:
+            return Counter(str(e[key]) for e in req if e.get(key) != "unstated").most_common(6)
+        return {"total": len(req), "org_size": dist("org_size"), "budget_band": dist("budget_band"),
+                "goal_band": dist("goal_band"), "urgent": sum(1 for e in req if e.get("urgent")),
+                "services": Counter(str(e["category"]) for e in req).most_common(10)}
 
     def counts(self, type_: str) -> int:
         return sum(1 for e in self.events if e["type"] == type_)

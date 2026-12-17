@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from altrulist.common import Settings, require_live
-from altrulist.directory.models import Category, Listing, Snapshot
+from altrulist.directory.models import Category, Listing, Review, Snapshot
 
 DEFAULT_BASE_URL = "https://altrulist.com"
 USER_AGENT = "AltruListTruly/0.1 (read-only directory sync)"
@@ -162,6 +162,43 @@ def category_from_api(raw: dict[str, Any]) -> Category | None:
     return Category(cid, name, str(raw.get("slug") or "")) if name else None
 
 
+MAX_REVIEW_CHARS = 2000
+# Reviews are requested with an explicit whitelist too: author name/email fields are never asked for.
+REVIEW_FIELDS = ("id", "post", "post_id", "comment_post_ID", "rating", "comment_rating", "content",
+                 "comment_content", "date", "date_gmt", "comment_date", "modified", "modified_gmt",
+                 "status", "verified")
+_APPROVED = {"approved", "approve", "publish", "published", "1", "true"}
+
+
+def review_from_api(raw: dict[str, Any]) -> Review | None:
+    """Whitelist-convert one review row; author names/emails are never read.
+
+    ASSUMPTION (unverified; the live site has 0 reviews today): field names follow WordPress
+    comment conventions. Verify against the first real review before relying on this parser.
+    """
+    try:
+        rid = int(raw["id"])
+        listing_id = int(raw.get("post") or raw.get("post_id") or raw.get("comment_post_ID"))
+        rating = float(raw.get("rating") if raw.get("rating") is not None
+                       else raw.get("comment_rating"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    status = str(raw.get("status", "approved")).strip().lower()
+    if status not in _APPROVED or not 1 <= rating <= 5:
+        return None  # unapproved/spam/trash reviews never influence recommendations
+    text = clean_text(_rendered(raw.get("content") or raw.get("comment_content")))[:MAX_REVIEW_CHARS]
+    created = _plain(raw.get("date_gmt") or raw.get("date") or raw.get("comment_date"))
+    return Review(rid, listing_id, rating, text, created,
+                  _plain(raw.get("modified_gmt") or raw.get("modified")) or created,
+                  verified=raw.get("verified") is True)
+
+
+@dataclass(frozen=True)
+class ListingStub:
+    id: int
+    modified: str
+
+
 class GeoDirClient:
     def __init__(
         self,
@@ -231,8 +268,9 @@ class GeoDirClient:
         seen: set[int] = set()
         out: list[Any] = []
         for page in range(1, self._max_pages + 1):
-            params = {"per_page": self._per_page, "page": page, "_fields": ",".join(fields),
-                      **(extra or {})}
+            params = {"per_page": self._per_page, "page": page, **(extra or {})}
+            if fields:
+                params["_fields"] = ",".join(fields)
             try:
                 rows, headers = self._get(path, params)
             except GeoDirHTTPError as e:
@@ -265,7 +303,56 @@ class GeoDirClient:
         return self._fetch_all("geodir/v2/listings/categories", CATEGORY_FIELDS,
                                category_from_api)
 
+    def fetch_listing_stubs(self) -> list[ListingStub]:
+        """Cheap change detection: ids + modified stamps of every published listing."""
+        def parse(r: dict[str, Any]) -> ListingStub | None:
+            try:
+                return ListingStub(int(r["id"]), _plain(r.get("modified")))
+            except (KeyError, TypeError, ValueError):
+                return None
+        return self._fetch_all("geodir/v2/listings", ("id", "modified"), parse)
+
+    def fetch_listing(self, listing_id: int, categories: list[Category]) -> Listing | None:
+        """One listing by id (None if it is not published). Used for incremental updates."""
+        keys = {category_info_key(c.name): c.name for c in categories}
+        fields = ",".join(LISTING_FIELDS + tuple(keys))
+        try:
+            row, _ = self._get(f"geodir/v2/listings/{int(listing_id)}", {"_fields": fields})
+        except GeoDirHTTPError as e:
+            if e.status in {401, 403, 404}:
+                return None
+            raise
+        return listing_from_api(row, keys) if isinstance(row, dict) else None
+
+    def fetch_reviews(self) -> list[Review]:
+        try:
+            return self._fetch_all("geodir/v2/reviews", REVIEW_FIELDS, review_from_api)
+        except GeoDirHTTPError as e:
+            if e.status in {401, 403, 404}:
+                return []  # reviews endpoint not public: treated as "no reviews", logged by caller
+            raise
+
+    def fetch_review(self, review_id: int) -> Review | None:
+        try:
+            row, _ = self._get(f"geodir/v2/reviews/{int(review_id)}",
+                               {"_fields": ",".join(REVIEW_FIELDS)})
+        except GeoDirHTTPError as e:
+            if e.status in {401, 403, 404}:
+                return None
+            raise
+        return review_from_api(row) if isinstance(row, dict) else None
+
     def fetch_snapshot(self) -> Snapshot:
         categories = self.fetch_categories()
         listings = self.fetch_listings(categories)
-        return Snapshot(tuple(listings), tuple(categories), time.time(), source=self.base_url)
+        reviews = self.fetch_reviews()
+        if reviews:  # the review set is authoritative for the rating aggregate
+            by: dict[int, list[float]] = {}
+            for r in reviews:
+                by.setdefault(r.listing_id, []).append(r.rating)
+            from dataclasses import replace
+            listings = [replace(x, rating=round(sum(by[x.id]) / len(by[x.id]), 2),
+                                rating_count=len(by[x.id])) if x.id in by else x
+                        for x in listings]
+        return Snapshot(tuple(listings), tuple(categories), time.time(), source=self.base_url,
+                        reviews=tuple(sorted(reviews, key=lambda r: r.id)))

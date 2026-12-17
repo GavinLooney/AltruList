@@ -40,3 +40,16 @@ Use test-mode Stripe keys and read-only WordPress credentials outside production
 - Secrets are read only via `altrulist.common.load_settings()` and are excluded from `repr()`.
 - Do not log `Settings` fields directly; log only the non-secret flags.
 - If a key is ever committed, revoke it immediately; deleting the commit is not enough.
+
+## Added in Phase 3D
+| Variable | Default | Purpose |
+|---|---|---|
+| `WP_WEBHOOK_SECRET` | unset (webhook returns 503) | HMAC key for the WordPress change webhook; never in repr/logs |
+| `ANTHROPIC_MAX_ATTEMPTS` | 2 (hard cap 3) | Attempts per call; every attempt, retry and failed request is budgeted |
+
+## Research settings (Phase 3E; all default off / zero)
+`RESEARCH_ENABLED`, `RESEARCH_WEB_SEARCH_ENABLED`, `RESEARCH_MAX_LEVEL` (default 2),
+`RESEARCH_SEARCHES_PER_CONVERSATION` (3), `RESEARCH_SEARCHES_PER_DAY` (50), `RESEARCH_PAGES_PER_REQUEST` (4),
+`RESEARCH_CONCURRENCY` (2), `RESEARCH_USD_PER_CONVERSATION|DAY|MONTH` (0 = paid search blocked),
+`RESEARCH_SEARCH_COST_USD` (0.01), `RESEARCH_MODEL`, `RESEARCH_MAX_OUTPUT_TOKENS`, `RESEARCH_CACHE_PATH`,
+`RESEARCH_TTL_DAYS_<TOPIC>`. No new secret or vendor key: paid search reuses `ANTHROPIC_API_KEY`.

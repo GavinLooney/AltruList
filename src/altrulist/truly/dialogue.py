@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 
 from altrulist.directory import DirectoryIndex, Match
 from altrulist.directory.search import _STATES
 
+from . import followup as fup
 from . import nlu
-from .events import EventLog
+from .events import EventLog, band
 from .grounding import audit_reply, validate_intro
+from .knowledge import KnowledgeBase
 from .llm import IntroContext, LLMBackend, MockLLM, template_intro
 from .matching import MatchWeights, RankResult, Recommendation, rank, score_candidate
 from .needs import Needs
@@ -25,6 +30,7 @@ from .render import (
 )
 from .session import RateLimited, Session, SessionConfig, SessionLimit, SessionStore
 from .site_facts import FACTS, SiteFact
+from .taxonomy import FAMILIES
 from .text import InputError, clean_input, redact_pii
 
 SAFE_FALLBACK = ("Sorry, I couldn't put together a reply I can fully stand behind. Please try "
@@ -70,6 +76,24 @@ class Reply:
     needs: dict[str, object] = field(default_factory=dict)
     notes: tuple[str, ...] = ()
     llm_used: bool = False
+    # Structured parts for rich front-ends (the plain `text` stays the canonical full reply).
+    intro: str = ""
+    body: str = ""
+    extras: tuple[str, ...] = ()  # notes shown once under result cards (shared limits, disclaimer)
+    sources: tuple[tuple[str, str, str], ...] = ()  # (label, url, source type) behind the answer
+
+
+_FOLLOWUP_OVERRIDES = {nlu.FIND, nlu.REFINE, nlu.UNRELATED, nlu.DETAIL, nlu.COMPARE, nlu.EXPLAIN,
+                       nlu.SITE_HELP}
+_TIMELINE = re.compile(r"\b(?:by|before|within|in|over the next|this|next)\s+(?:the\s+)?(?:end of (?:the )?"
+                       r"(?:year|quarter)|\d+\s+(?:weeks?|months?|years?)|(?:january|february|march|april|may|"
+                       r"june|july|august|september|october|november|december)(?:\s+\d{4})?|"
+                       r"(?:year|quarter|spring|summer|fall|autumn|winter))\b", re.IGNORECASE)
+
+
+def _leads():
+    from altrulist.research.shared import ExternalLeads
+    return ExternalLeads(None)
 
 
 def _region(needs: Needs) -> str:
@@ -79,12 +103,23 @@ def _region(needs: Needs) -> str:
     return "unspecified"
 
 
-class Truly:
+class Truly(fup.FollowupMixin):
     def __init__(self, index: DirectoryIndex, llm: LLMBackend | None = None, *,
                  store: SessionStore | None = None, events: EventLog | None = None,
                  weights: MatchWeights | None = None, max_llm_calls_per_session: int = 10,
-                 today: date | None = None) -> None:
+                 today: date | None = None, clock: Callable[[], float] | None = None,
+                 stale_after_hours: float = 48.0, research: object | None = None,
+                 research_enabled: bool = False, research_search_enabled: bool = False, external_leads: object | None = None,
+                 research_gate: Callable[[], tuple[bool, bool]] | None = None) -> None:
         self.index = index
+        # Optional ResearchService (altrulist.research). None = Truly answers from the directory only.
+        self.research = research
+        self.research_enabled, self.research_search_enabled = research_enabled, research_search_enabled
+        self.research_gate = research_gate
+        self.external_leads = external_leads if external_leads is not None else _leads()
+        # `clock` enables the freshness warning (the CLI and web app pass time.time; library
+        # callers and tests that use synthetic snapshots leave it off).
+        self.clock, self.stale_after_s = clock, stale_after_hours * 3600
         self.llm: LLMBackend = llm if llm is not None else MockLLM()
         self.store = store if store is not None else SessionStore(SessionConfig())
         self.events = events if events is not None else EventLog()
@@ -92,11 +127,20 @@ class Truly:
         self.max_llm_calls = max_llm_calls_per_session
         self.today = today
         self.extractor = nlu.RuleBasedExtractor(index)
+        self.kb = KnowledgeBase.from_snapshot(index.snapshot)
+        if getattr(self.llm, "paid", False) and hasattr(self.llm, "extract_needs"):
+            from .extraction import LLMExtractor  # model-assisted extraction (rules still first)
+            self.extractor = LLMExtractor(self.extractor, self.llm, index)
         cats = {c.lower() for c in index.category_counts}
         self._names = [x.name for x in index.snapshot.listings if x.name.lower() not in cats]
         self._facts: dict[str, SiteFact] = {f.id: f for f in FACTS}
         self._site_urls = {f.source_url for f in FACTS}
         self._default_session: str | None = None
+
+    def research_flags(self) -> tuple[bool, bool]:
+        if self.research_gate is not None:
+            return self.research_gate()
+        return self.research_enabled, self.research_search_enabled
 
     # ---- public API -----------------------------------------------------------------
     def start_session(self) -> str:
@@ -143,8 +187,24 @@ class Truly:
         res = nlu.classify(redacted, index=self.index, extractor=self.extractor,
                            shown=s.last_results, pending_options=s.pending_options,
                            has_memory=not s.needs.is_empty)
-        handler = getattr(self, f"_h_{res.intent}", self._h_unrelated)
-        reply: Reply = handler(s, res, redacted)
+        fu = None
+        if res.intent in _FOLLOWUP_OVERRIDES:
+            fu = fup.detect(redacted, s, self.index, res.extracted)
+            if fu is not None and fu.kind == "research_company" and self.research is None:
+                fu = None  # no research layer configured: the classic detail answer is the right one
+            if fu is not None and res.intent == "site_help" and (
+                    fu.signal == "none" or re.search(r"\baltrulist\b", redacted, re.IGNORECASE)
+                    or (fu.signal == "focus" and fu.kind not in ("contact", "contact_person", "booking"))):
+                fu = None  # a question about AltruList itself, not about a company
+        tm = _TIMELINE.search(redacted)
+        if tm:
+            s.timeline = tm.group(0)[:40]
+        if fu is not None:
+            reply: Reply = self._followup_reply(s, fu, redacted)
+        else:
+            handler = getattr(self, f"_h_{res.intent}", self._h_unrelated)
+            reply = handler(s, res, redacted)
+        self._track(s, reply, res)
         if had_pii:
             reply.text += ("\n\n(I removed contact details from your message; I don't need them "
                            "and don't store them.)")
@@ -179,18 +239,37 @@ class Truly:
     def _finish(self, s: Session, kind: str, intro: str, body: str = "", *,
                 recs: tuple[Recommendation, ...] = (), quick: tuple[str, ...] = (),
                 notes: tuple[str, ...] = (), llm_used: bool = False,
-                extra_urls: tuple[str, ...] = ()) -> Reply:
+                extra_urls: tuple[str, ...] = (), extras: tuple[str, ...] = (),
+                allowed_contacts: tuple[str, ...] = ()) -> Reply:
+        stale = self._freshness_note() if recs else ""
+        if stale:
+            body += ("\n\n" if body else "") + stale
+            extras = (*extras, stale)
+            notes = (*notes, "stale_data")
         if recs and not s.disclaimer_shown:
             body += ("\n\n" if body else "") + DISCLAIMER
             s.disclaimer_shown = True
+            extras = (*extras, DISCLAIMER)
         text = f"{intro}\n\n{body}".strip()
         allowed = set(self._site_urls) | set(extra_urls) | {
             u for r in recs for u in (r.listing.url, r.listing.website) if u}
         problems = audit_reply(text, intro=intro, allowed_urls=allowed,
-                               shown_names=[r.listing.name for r in recs], all_names=self._names)
+                               shown_names=[r.listing.name for r in recs], all_names=self._names,
+                               allowed_contacts=allowed_contacts)
         if problems:
             return Reply("blocked", SAFE_FALLBACK, notes=tuple(problems), needs=s.needs.summary())
-        return Reply(kind, text, recs, quick, s.needs.summary(), notes, llm_used)
+        return Reply(kind, text, recs, quick, s.needs.summary(), notes, llm_used,
+                     intro=intro, body=body, extras=extras)
+
+    def _freshness_note(self) -> str:
+        if self.clock is None:
+            return ""
+        age = self.clock() - self.index.snapshot.fetched_at
+        if age <= self.stale_after_s:
+            return ""
+        days = max(1, int(age // 86400))
+        return (f"Note: this directory data was last refreshed about {days} day(s) ago, so listings, "
+                "ratings or reviews may have changed since. Please confirm details with the provider.")
 
     def _ctx(self, kind: str, s: Session, text: str, n: int, options: tuple[str, ...] = ()
              ) -> IntroContext:
@@ -272,6 +351,9 @@ class Truly:
         if ex and ex.ambiguous:
             options = ex.ambiguous[:5]
             question = "That can mean a few different things in this directory. Which is closest?"
+        elif ex and ex.clarifying_question:  # validated model-written question
+            options = []
+            question = ex.clarifying_question
         else:
             popular = sorted((c, n) for n, c in self.index.category_counts.items() if c)
             options = [n for _, n in sorted(popular, key=lambda t: (-t[0], t[1]))[:5]]
@@ -307,7 +389,7 @@ class Truly:
 
     def _h_refine(self, s: Session, res: nlu.IntentResult, text: str) -> Reply:
         ex = res.extracted or nlu.Extracted()
-        if ex.services or ex.ambiguous:
+        if ex.services or ex.ambiguous or ex.intent:
             return self._h_find(s, res, text)
         nlu.apply_extracted(s.needs, ex, replace_topic=False)
         low = text.lower()
@@ -326,11 +408,14 @@ class Truly:
             for svc in needs.services[:3]:
                 sub = copy.deepcopy(needs)
                 sub.services, sub.keywords = [svc], []
-                sections.append((svc, rank(self.index, sub, self.weights, 2, self.today)))
+                sections.append((svc, rank(self.index, sub, self.weights, 2, self.today, self.kb)))
         else:
-            sections.append((None, rank(self.index, needs, self.weights, 4, self.today)))
+            sections.append((None, rank(self.index, needs, self.weights, 4, self.today, self.kb)))
+        if s.rejected:  # providers the customer ruled out stay out
+            sections = [(n, dataclasses.replace(rr, recommendations=tuple(
+                r for r in rr.recommendations if r.listing.id not in s.rejected))) for n, rr in sections]
         all_recs = tuple(r for _, rr in sections for r in rr.recommendations)
-        category = needs.services[0] if needs.services else "unclassified"
+        category = needs.services[0] if needs.services else (needs.intent_label or "unclassified")
 
         if not all_recs:
             return self._no_results(s, sections, text)
@@ -338,6 +423,7 @@ class Truly:
         s.last_results = [r.listing.id for r in all_recs]
         s.clarifications_asked = 0
         body_parts: list[str] = []
+        extras: list[str] = []
         n = 0
         for title, rr in sections:
             if title:
@@ -357,25 +443,59 @@ class Truly:
                     note = (f"None of these list {place} as a service area. They're the closest "
                             "matches I have; some may work remotely, so it's worth asking.")
                 body_parts.insert(0, note)
+                extras.append(note)
                 self._demand(s, category, "out_of_area")
         if len(all_recs) <= 1:
             self._demand(s, category, "thin_results")
         if needs.budget:
-            body_parts.append(f"You mentioned {needs.budget.describe()}. Providers don't publish "
-                              "prices in the directory, so I can't tell who fits it; ask each for "
-                              "a quote.")
+            note = (f"You mentioned {needs.budget.describe()}. Providers don't publish "
+                    "prices in the directory, so I can't tell who fits it; ask each for a quote.")
+            body_parts.append(note)
+            extras.append(note)
+        follow = self._follow_up(s, needs)
+        if follow:
+            body_parts.append(follow)
+            extras.append(follow)
         body_parts.append("I can compare these, explain a ranking, or tell you more about any one. "
                           "You can also add your budget, location or preferences.")
         self.events.record("recommendation", category=category[:80], n_results=len(all_recs),
                            top_ids=[r.listing.id for r in all_recs[:5]], had_local=local,
                            clarified=refined)
+        self.events.record("requirement", category=category[:80], region=_region(needs),
+                           org_size=needs.org_size or "unstated",
+                           budget_band=band(needs.budget.amount_usd if needs.budget else None,
+                                            needs.budget.kind if needs.budget else None),
+                           goal_band=band(needs.goal.amount_usd if needs.goal else None),
+                           urgent=bool(needs.urgency))
         ctx = self._ctx("find", s, text, len(all_recs))
         intro, used = self._intro(s, ctx)
         quick = ("Compare the top two", "Tell me more about the first one",
                  "Why is the first one ranked first?") if len(all_recs) >= 2 else (
                      "Tell me more about the first one",)
         return self._finish(s, "find", intro, "\n\n".join(body_parts), recs=all_recs, quick=quick,
-                            llm_used=used)
+                            llm_used=used, extras=tuple(extras))
+
+    def _follow_up(self, s: Session, needs: Needs) -> str:
+        """One helpful question per conversation, asked only about what would sharpen the match."""
+        if s.followup_asked:
+            return ""
+        qs: list[str] = []
+        fam = FAMILIES.get(needs.intent or "")
+        if fam and fam.clarifier and not needs.specialties:
+            qs.append(fam.clarifier)
+        if not needs.locations:
+            qs.append("Where is your organization located, and do you want someone nearby?")
+        if not needs.budget:
+            qs.append("What budget do you have for the consultant? (Providers don't publish "
+                      "prices, so I can't match on cost, but a number helps you compare quotes.)")
+        if not qs:
+            return ""
+        s.followup_asked = True
+        note = ""
+        if needs.goal and not needs.budget:
+            note = (f"I'm treating {needs.goal.describe().replace('raise ', '')} as what you want "
+                    "to raise, not as a budget for help. ")
+        return note + "To narrow this down: " + " ".join(qs)
 
     def _no_results(self, s: Session, sections: list[tuple[str | None, RankResult]],
                     text: str) -> Reply:
@@ -392,14 +512,26 @@ class Truly:
                 msg += " Related categories that do have providers: " + ", ".join(related) + "."
             quick = tuple(related[:3])
         else:
-            category = needs.services[0] if needs.services else "unclassified"
+            category = needs.services[0] if needs.services else (
+                needs.intent_label or "unclassified")
             self._demand(s, category, "no_match")
-            msg = ("I couldn't find a listed provider for that in the AltruList directory. Try "
-                   "different wording, or ask 'what categories do you list?' to browse.")
+            if needs.intent_label:
+                msg = (f"I couldn't find a listed provider offering {needs.intent_label} that "
+                       "fits. I've noted the demand so the AltruList team knows people are "
+                       "looking for it.")
+            else:
+                msg = ("I couldn't find a listed provider for that in the AltruList directory. "
+                       "Try different wording, or ask 'what categories do you list?' to browse.")
             quick = ("What categories do you list?",)
         self.events.record("recommendation", category=(empties[0] if empties else "unclassified"),
                            n_results=0, top_ids=[], had_local=False, clarified=False)
-        return self._finish(s, "no_results", msg, quick=quick)
+        extra_urls: tuple[str, ...] = ()
+        if getattr(self, "research", None) is not None and all(self.research_flags()):
+            self._external_urls = ()
+            ext = self.external_block(s)
+            msg += "\n\n" + "\n".join(ext)
+            extra_urls = self._external_urls
+        return self._finish(s, "no_results", msg, quick=quick, extra_urls=extra_urls)
 
     def _related(self, text: str, exclude: tuple[str, ...]) -> list[str]:
         cands = self.index.categories_for(text)
@@ -414,12 +546,15 @@ class Truly:
             return None
         matches: dict[int, Match] = {}
         top = 1.0
-        if s.needs.has_topic:
+        if s.needs.intent and not s.needs.services:
+            from .matching import intent_matches
+            matches = {m.listing.id: m for m in intent_matches(self.index, s.needs)}
+        elif s.needs.has_topic:
             r = self.index.search(s.needs.search_text(), limit=60)
             matches = {m.listing.id: m for m in r.matches}
             top = max((m.score for m in r.matches), default=1.0)
         m = matches.get(listing_id) or Match(x, 0.0, (), (), None)
-        return score_candidate(m, top, s.needs, self.weights, self.today)
+        return score_candidate(m, top, s.needs, self.weights, self.today, self.kb)
 
     def _refs(self, s: Session, res: nlu.IntentResult, limit: int) -> list[int]:
         ids = list(res.refs) or list(s.last_results)

@@ -176,17 +176,14 @@ def render_categories(index: DirectoryIndex) -> str:
 
 
 def render_needs(needs: Needs) -> str:
-    s = needs.summary()
-    rows = []
-    for label, key in (("Service", "services"), ("Other topics", "keywords"),
-                       ("Location", "locations"), ("Budget", "budget"),
-                       ("Preferences", "preferences"), ("Organization size", "organization_size"),
-                       ("Organization type", "organization_type"), ("Focus", "causes"),
-                       ("Urgency", "urgency")):
-        v = s[key]
-        if v:
-            rows.append(f"  - {label}: {', '.join(v) if isinstance(v, list) else v}")
-    if not rows:
+    text = needs.natural_summary()
+    if not text:
         return "I'm not remembering anything about your needs yet."
-    return ("Here is what I'm remembering for this chat (kept only in memory and cleared when the "
-            "chat ends or you say 'forget everything'):\n" + "\n".join(rows))
+    extra = []
+    if needs.specialties or needs.inferred_specialties:
+        parts = list(needs.specialties) + [f"{x} (my inference from your goal)"
+                                           for x in needs.inferred_specialties]
+        extra.append("Specialties I'm looking for: " + ", ".join(parts) + ".")
+    return (f"Here is what I understand so far: {text} " + " ".join(extra)
+            + "\n\n(This is kept only in memory and cleared when the chat ends or you say "
+            "'forget everything'.)").replace("  ", " ")

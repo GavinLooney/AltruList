@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def build(snapshot):
         return Truly(DirectoryIndex(snapshot), MockLLM(), events=events,
-                     max_llm_calls_per_session=settings.truly_max_llm_calls_per_session)
+                     max_llm_calls_per_session=settings.truly_max_llm_calls_per_session, clock=time.time)
 
     truly = build(snap)
     age_h = (time.time() - snap.fetched_at) / 3600

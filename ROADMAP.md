@@ -20,9 +20,16 @@ docs/PHASE2_ACCESS_REQUESTS.md) and runs on a separate, unblocked-when-ready tra
   incremental sync with diff/log/fallback, Letitia recruitment-priority hook, dashboard
   summary, and a **mocked** Anthropic backend behind the paid-API gate with budget guards.
   Real Anthropic activation remains blocked until the owner authorizes it.
-- **Phase 3C - Truly service and widget (local app built; staging/production embed pending).** Small authenticated-by-design HTTP API serving Truly,
+- **Phase 3C - Truly service and widget (local web app + widget built, awaiting review; staging/production embed, TLS and scheduled sync pending authorization).** Small authenticated-by-design HTTP API serving Truly,
   scheduled directory sync (deployment needs authorization), JS chat widget for Elementor, tested on WP Engine **staging**
   before any production embed. Optional voice input/output after text is solid.
+- **Phase 3D - Intelligent marketplace and continuous synchronization (built locally, awaiting
+  review).** Structured intent (service families, goal vs budget, refinements, topic change),
+  qualification-gated matching, review/knowledge layers, one change pipeline (webhook/15-min
+  poll/nightly reconcile, audit log, stale/duplicate guards), page watcher, prepared-but-inert
+  Anthropic structured extraction with full spend accounting, extended local dashboard, simulation
+  demo. Pending owner authorization: WordPress plugin (docs/WORDPRESS_PLUGIN.md), scheduler/webhook
+  deployment, any paid API activation.
 - **Phase 4 - Admin dashboard (v1).** Authenticated; Truly usage, API cost, system health,
   agent logs, enable/disable and emergency shutdown. Letitia and revenue panels added as those
   data sources come online.
@@ -55,3 +62,9 @@ docs/PHASE2_ACCESS_REQUESTS.md) and runs on a separate, unblocked-when-ready tra
 
 ## Owner-driven security track (parallel, not blocking Truly)
 Remediate SF-1 to SF-5 in docs/SECURITY_FINDINGS.md on staging first. SF-4 blocks Phase 5.
+
+## Phase 3E (built locally, awaiting review): conversational intelligence + controlled research
+Follow-up intents, company memory, public-contact guidance, email/consultation/proposal help,
+research levels 1–4 (levels 3–4 inert), evidence + cache, budgets, dashboard, shared proposal/lead
+queues. **Next:** owner review → authorize level-2 live test on staging data → scoped paid-search test
+(docs/ANTHROPIC_TEST_PLAN.md) → wire WordPress-change cache invalidation → Letitia research agent.

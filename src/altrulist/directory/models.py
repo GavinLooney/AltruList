@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-SCHEMA_VERSION = 2
-SUPPORTED_SCHEMAS = (1, 2)  # v1 snapshots load with the v2 fields empty
+SCHEMA_VERSION = 3
+SUPPORTED_SCHEMAS = (1, 2, 3)  # older snapshots load with the newer fields empty
 
 
 @dataclass(frozen=True)
@@ -79,6 +79,29 @@ class Listing:
 
 
 @dataclass(frozen=True)
+class Review:
+    """A published customer review. Deliberately has NO author/email/user fields."""
+    id: int
+    listing_id: int
+    rating: float  # 1..5
+    text: str = ""
+    created: str = ""
+    modified: str = ""
+    verified: bool = False  # True only if the platform marks the review as a verified customer
+
+    def to_dict(self) -> dict[str, object]:
+        return {"id": self.id, "listing_id": self.listing_id, "rating": self.rating,
+                "text": self.text, "created": self.created, "modified": self.modified,
+                "verified": self.verified}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, object]) -> Review:
+        return cls(int(d["id"]), int(d["listing_id"]), float(d["rating"]),  # type: ignore[arg-type]
+                   str(d.get("text", "")), str(d.get("created", "")), str(d.get("modified", "")),
+                   bool(d.get("verified", False)))
+
+
+@dataclass(frozen=True)
 class Category:
     id: int
     name: str
@@ -92,6 +115,7 @@ class Snapshot:
     fetched_at: float  # unix seconds
     source: str = ""
     schema_version: int = field(default=SCHEMA_VERSION)
+    reviews: tuple[Review, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -100,6 +124,7 @@ class Snapshot:
             "source": self.source,
             "categories": [{"id": c.id, "name": c.name, "slug": c.slug} for c in self.categories],
             "listings": [x.to_dict() for x in self.listings],
+            "reviews": [r.to_dict() for r in self.reviews],
         }
 
     @classmethod
@@ -114,4 +139,5 @@ class Snapshot:
             ),
             fetched_at=float(d["fetched_at"]),  # type: ignore[arg-type]
             source=str(d.get("source", "")),
+            reviews=tuple(Review.from_dict(r) for r in d.get("reviews", ())),  # type: ignore[union-attr]
         )

@@ -54,3 +54,42 @@
 23. **Anthropic backend is inert**: requires paid-API gate, model, non-zero budgets and prices.
 24. Site/subscription answers come from `site_facts` only; price shown as $49/yr pending owner
     confirmation; $5 monthly is not mentioned until verified.
+
+## Phase 3C decisions
+25. **Stdlib HTTP server instead of FastAPI**: no new dependencies for a local app; the request
+    handler (`web/app.py`) is framework-free, so it can move behind FastAPI/WSGI later.
+26. **Session id in the JSON body, no cookies** for chat; admin alone uses an HttpOnly cookie.
+27. **Widget in a shadow DOM, textContent only, strict CSP** so malicious vendor text cannot run.
+28. **Real Anthropic test is a written plan only** (docs/ANTHROPIC_TEST_PLAN.md).
+
+## Phase 3D decisions
+29. **Intent is structured**: service families (taxonomy) with core/related categories; the primary
+    service persists across refinements and is reset only by an explicit topic change.
+30. **Goal vs budget**: money cues decide; a fundraising target is never a consulting budget.
+31. **Qualification gate**: a vendor must deliver the requested service family to be listed; generic
+    words never rank; fewer results are preferred to padding.
+32. **Budget fit is never assumed** without published pricing.
+33. **One change pipeline** (webhook/poll/reconcile), idempotent, stale-guarded, hash-chained audit.
+34. **Retrieval**: structured gate + lexical; embeddings deferred (docs/KNOWLEDGE.md).
+35. **Anthropic spend accounting reserves the worst case before every attempt** and records failed and
+    retried attempts; SDK retries are disabled; model output is validated against a closed vocabulary.
+36. **Freshness note** when data is older than 48 h; last-known-good cache otherwise.
+
+## Phase 3E decisions (conversational intelligence + controlled research)
+37. **Follow-ups are classified before search**: a message that refers to a company ("this company",
+    "the first one", "the California company", "them", "the other") or asks to contact / draft /
+    prepare / compare / evaluate is answered about that company, never as a new vendor search. A
+    genuinely ambiguous reference gets one clarifying question. Decision-stage memory lives in the
+    session (original recommendation order, focus, discussed, rejected, comparisons, stage).
+38. **Research architecture**: own `SafeFetcher` for official sites ($0) + Anthropic native web search
+    for independent sources (one vendor, cited, ~$0.011/search with Haiku); Brave/Tavily not added;
+    Anthropic web fetch not used (see docs/RESEARCH.md).
+39. **Research is off by default and fails closed**: flags + live/paid gates + USD caps default to 0;
+    worst case is reserved before every attempt; emergency shutdown and a dashboard switch override.
+40. **Contacts only from retrieved official pages**, never guessed or from the WordPress API; the audit
+    allows only published contacts; bulk requests refused; max 3 companies per conversation.
+41. **Retrieved web text is untrusted data**; code renders facts with source links; simulated (fixture)
+    research is always labelled as test fixtures.
+42. **External providers** are labelled "not an AltruList member", never ranked with members, and
+    recorded as leads for Letitia; research findings go to a human-approval proposal queue and never
+    write WordPress.

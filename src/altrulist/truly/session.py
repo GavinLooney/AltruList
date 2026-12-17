@@ -53,7 +53,18 @@ class Session:
     turns: int = 0
     llm_calls: int = 0
     disclaimer_shown: bool = False
+    followup_asked: bool = False
     demand_logged: set[tuple[str, str]] = field(default_factory=set)
+    # ---- decision-process memory (structured; never raw text) ----
+    rec_order: list[int] = field(default_factory=list)  # ids in the ORIGINAL recommendation order
+    focus_id: int | None = None  # company currently being discussed ("this company")
+    discussed: list[int] = field(default_factory=list)  # every company shown or discussed, in order
+    rejected: set[int] = field(default_factory=set)
+    comparisons: list[tuple[int, ...]] = field(default_factory=list)
+    stage: str = "exploring"  # exploring|shortlisted|evaluating|comparing|preparing_contact|deciding
+    timeline: str = ""
+    contacts_revealed: set[int] = field(default_factory=set)
+    research_id: str = ""  # opaque key for per-conversation research budgets (not the session id)
     msg_times: deque[float] = field(default_factory=lambda: deque(maxlen=200))
 
     def forget(self) -> None:
@@ -63,6 +74,10 @@ class Session:
         self.pending_options = []
         self.clarifications_asked = 0
         self.demand_logged = set()
+        self.rec_order, self.discussed, self.comparisons = [], [], []
+        self.focus_id, self.rejected, self.stage = None, set(), "exploring"
+        self.timeline = ""
+        self.contacts_revealed = set()
 
 
 class SessionStore:
@@ -84,7 +99,7 @@ class SessionStore:
                 del self._sessions[oldest.id]
             now = self._clock()
             sid = secrets.token_urlsafe(32)
-            s = Session(sid, now, now)
+            s = Session(sid, now, now, research_id=secrets.token_hex(6))
             self._sessions[sid] = s
             return s
 

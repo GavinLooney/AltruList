@@ -119,3 +119,59 @@ def recruitment_priorities(
             "reasons": e["reasons"], "track": "vendor_acquisition",
         })
     return sorted(out, key=lambda r: (-float(r["priority_score"]), str(r["category"])))  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------------------------
+# Third responsibility: vendor intelligence and data quality (data model only; no research engine)
+# ---------------------------------------------------------------------------------------------
+from dataclasses import dataclass as _dc
+
+
+@_dc(frozen=True)
+class ResearchFinding:
+    """One researched fact about an existing vendor. Every field is required: a finding without a
+    source, date, provenance and verification status cannot be constructed."""
+    listing_id: int
+    field: str  # e.g. "credential", "pricing", "specialty", "service_area", "reputation"
+    value: str
+    source_url: str
+    retrieved_on: str  # ISO date
+    provenance: str  # vendor_website | public_record | third_party_review | directory_record
+    verification: str  # unverified | corroborated | verified_by_human
+
+    def __post_init__(self) -> None:
+        if not all((self.field, self.value, self.source_url.startswith(("http://", "https://")),
+                    self.retrieved_on, self.provenance, self.verification)):
+            raise ValueError("A research finding needs a field, value, source URL, date, "
+                             "provenance and verification status")
+
+
+@_dc
+class ProposedUpdate:
+    """A suggested profile change. It does nothing until a human approves it, and approving it
+    still never writes to WordPress automatically: it produces an owner-facing change list."""
+    listing_id: int
+    findings: tuple[ResearchFinding, ...]
+    status: str = "pending_approval"  # pending_approval | approved | rejected
+    approved_by: str = ""
+
+    def approve(self, reviewer: str) -> None:
+        if not reviewer.strip():
+            raise ValueError("Approval requires a named human reviewer")
+        self.status, self.approved_by = "approved", reviewer.strip()
+
+    def reject(self, reviewer: str) -> None:
+        self.status, self.approved_by = "rejected", reviewer.strip()
+
+    @property
+    def applicable(self) -> bool:
+        return self.status == "approved" and bool(self.approved_by)
+
+
+def data_quality_tasks(quality: dict[str, object], limit: int = 20) -> list[dict[str, object]]:
+    """Research to-do list derived from the directory's own data-quality report (no outreach)."""
+    tasks: list[dict[str, object]] = []
+    for r in quality.get("outdated_profiles", {}).get("oldest", []):  # type: ignore[union-attr]
+        tasks.append({"listing_id": r["id"], "name": r["name"], "task": "refresh_outdated_profile",
+                      "detail": f"profile not updated for {r['months']} months"})
+    return tasks[:limit]

@@ -77,6 +77,45 @@ _STATES = {
 }
 _ABBR_BY_NAME = {v: k.lower() for k, v in _STATES.items()}
 
+_NE = {"maine", "new hampshire", "vermont", "massachusetts", "rhode island", "connecticut"}
+_MIDATL = {"new york", "new jersey", "pennsylvania", "delaware", "maryland", "district of columbia"}
+_SE = {"virginia", "west virginia", "north carolina", "south carolina", "georgia", "florida",
+       "alabama", "mississippi", "tennessee", "kentucky", "louisiana", "arkansas"}
+_MW = {"ohio", "michigan", "indiana", "illinois", "wisconsin", "minnesota", "iowa", "missouri",
+       "north dakota", "south dakota", "nebraska", "kansas"}
+_SW = {"arizona", "new mexico", "texas", "oklahoma"}
+_W = {"california", "oregon", "washington", "nevada", "utah", "idaho", "montana", "wyoming",
+      "colorado", "alaska", "hawaii"}
+REGION_STATES: dict[str, frozenset[str]] = {
+    "new england": frozenset(_NE), "midwest": frozenset(_MW), "southwest": frozenset(_SW),
+    "southeast": frozenset(_SE), "mid atlantic": frozenset(_MIDATL),
+    "northeast": frozenset(_NE | _MIDATL), "pacific northwest": frozenset({"washington", "oregon"}),
+    "west coast": frozenset({"california", "oregon", "washington"}),
+    "east coast": frozenset(_NE | _MIDATL | {"virginia", "north carolina", "south carolina",
+                                              "georgia", "florida", "maryland", "delaware"}),
+    "great lakes": frozenset({"ohio", "michigan", "indiana", "illinois", "wisconsin", "minnesota",
+                              "new york", "pennsylvania"}),
+}
+# Sub-state regions: (state, place names that place a vendor inside the region)
+SUBREGIONS: dict[str, tuple[str, frozenset[str]]] = {
+    "southern california": ("california", frozenset({
+        "southern california", "socal", "orange county", "los angeles", "san diego",
+        "inland empire", "riverside", "san bernardino", "ventura", "irvine", "costa mesa", "tustin",
+        "long beach", "pasadena", "anaheim", "santa ana", "vista", "carlsbad", "oceanside",
+        "newport beach", "santa monica", "glendale", "burbank", "torrance", "temecula",
+        "encinitas", "la jolla", "escondido", "huntington beach", "fullerton", "oxnard",
+        "santa barbara", "palm springs", "laguna", "mission viejo", "san clemente"})),
+    "northern california": ("california", frozenset({
+        "northern california", "norcal", "bay area", "san francisco", "oakland", "san jose",
+        "sacramento", "berkeley", "palo alto", "marin", "sonoma", "napa", "santa rosa",
+        "fresno", "santa cruz", "redwood city", "walnut creek"})),
+    "bay area": ("california", frozenset({
+        "bay area", "san francisco", "oakland", "san jose", "berkeley", "palo alto", "marin",
+        "redwood city", "walnut creek", "fremont", "santa clara", "san mateo"})),
+}
+LOCAL_FACTOR_STATE = 1.0
+
+
 GENERIC_CATEGORY_WORDS = frozenset({"servic", "consult"})  # stems of filler words in names
 W_CATEGORY, W_NAME, W_DESC, W_SPEC = 3.0, 2.5, 1.0, 1.5
 EXPANSION_WEIGHT = 0.6
@@ -144,6 +183,8 @@ class _Doc:
     spec_tf: Counter[str]
     places: set[str]  # lower-case city / region / abbreviation / service-area items
     nationwide: bool
+    state: str = ""  # lower-case state name ("" if unknown)
+    sa_text: str = ""  # lower-case service-area text
 
 
 class DirectoryIndex:
@@ -155,6 +196,7 @@ class DirectoryIndex:
         for d in self._docs:
             df.update(d.cat_tokens | d.name_tokens | set(d.desc_tf) | set(d.spec_tf))
         self._idf = {t: math.log(1 + n / (1 + c)) for t, c in df.items()}
+        self._df = df
         self._n = n
         counts: Counter[str] = Counter()
         for x in snapshot.listings:
@@ -184,7 +226,9 @@ class DirectoryIndex:
         places.update(sa_items)
         nationwide = any(s in _NATIONWIDE or set(s.split()) & {"nationwide", "national", "remote"}
                          for s in sa_items)
+        state = _STATES.get(x.region.strip().upper()) or (region if region in _ABBR_BY_NAME else "")
         return _Doc(
+            state=state, sa_text=" ".join(_words(x.service_area)),
             listing=x,
             cat_tokens={t for c in x.categories for t in tokenize(c)},
             name_tokens=set(tokenize(x.name)),
@@ -194,9 +238,26 @@ class DirectoryIndex:
             nationwide=nationwide,
         )
 
+    def doc_fraction(self, word: str) -> float:
+        """Share of listings whose profile uses this word (0 = unknown to the directory)."""
+        toks = tokenize(word)
+        if not toks or not self._n:
+            return 0.0
+        return self._df.get(toks[0], 0) / self._n
+
     # ---- query parsing ----------------------------------------------------------------
     def _extract_locations(self, query: str) -> tuple[list[str], str]:
         """Pull recognised place names out of the query; return (places, remaining_text)."""
+        found_regions: list[str] = []
+        low_q = query.lower()
+        for phrase in sorted([*SUBREGIONS, *REGION_STATES], key=len, reverse=True):
+            if re.search(rf"\b{re.escape(phrase)}\b", low_q):
+                found_regions.append(phrase)
+                query = re.sub(rf"(?i)\b{re.escape(phrase)}\b", " ", query)
+                low_q = query.lower()
+        if "socal" in low_q.split():
+            found_regions.append("southern california")
+            query = re.sub(r"(?i)\bsocal\b", " ", query)
         words = _words(query)
         raw = re.findall(_WORD_PATTERN.replace("a-z", "A-Za-z") + "|,", query)
         used = [False] * len(words)
@@ -223,13 +284,28 @@ class DirectoryIndex:
                 used[wi] = True
             wi += 1
         rest = " ".join(w for w, u in zip(words, used, strict=True) if not u)
-        return list(dict.fromkeys(found)), rest
+        return list(dict.fromkeys([*found_regions, *found])), rest
 
     def _location_match(self, d: _Doc, wanted: list[str]) -> str | None:
+        partial = False
         for place in wanted:
+            if place in SUBREGIONS:
+                state, markers = SUBREGIONS[place]
+                city = " ".join(_words(d.listing.city))
+                if (city in markers or place in d.sa_text
+                        or any(f" {m} " in f" {d.sa_text} " for m in markers)):
+                    return "local"
+                partial = partial or d.state == state
+                continue
+            if place in REGION_STATES:
+                if d.state in REGION_STATES[place] or place in d.sa_text:
+                    return "local"
+                continue
             variants = {place, _ABBR_BY_NAME.get(place, place)}
             if d.places & variants:
                 return "local"
+        if partial:
+            return "state"  # same state as the requested region, but the region isn't confirmed
         return "nationwide" if d.nationwide else None
 
     # ---- search -----------------------------------------------------------------------
@@ -327,7 +403,8 @@ class DirectoryIndex:
                     score = 1.0
                     topical = True
                 elif topical:
-                    score *= {"local": LOCAL_FACTOR, "nationwide": NATIONWIDE_FACTOR}.get(
+                    score *= {"local": LOCAL_FACTOR, "nationwide": NATIONWIDE_FACTOR,
+                                       "state": NATIONWIDE_FACTOR}.get(
                         loc or "", OUT_OF_AREA_FACTOR)
             if topical and score > 0:
                 matches.append(Match(d.listing, round(score, 3),

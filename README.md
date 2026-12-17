@@ -4,7 +4,7 @@ Development repo for extending [AltruList](https://altrulist.com) (an existing W
 nonprofit-services directory) with subscriptions, the **Truly** AI concierge, the **Letitia**
 outreach agent, an admin dashboard, and a mobile app.
 
-**Status: Phase 3C (Truly conversation engine + local web app).** The AI backend is mocked and there are no Anthropic,
+**Status: Phase 3C (Truly conversation engine + local web app and widget).** The AI backend is mocked and there are no Anthropic,
 Stripe or email connections. The only live access is an optional read-only fetch of the public
 directory API, which is off unless `ALTRULIST_LIVE_INTEGRATIONS=true`. See [ROADMAP.md](ROADMAP.md) and [CLAUDE.md](CLAUDE.md).
 
@@ -41,6 +41,31 @@ Example conversation: "I need help with a website for our food bank" -> "we have
 Ohio" -> "compare the first two" -> "tell me more about the first one".
 The snapshot is cached in `data/local/` (git-ignored) and contains no emails or user records.
 
+## Try Truly in the browser (local web app)
+```powershell
+.\.venv\Scripts\python -m altrulist.web
+```
+Open **http://127.0.0.1:8765/** (floating chat launcher) or **/chat** (full screen). The terminal
+prints a private admin URL (`/admin?token=...`) showing sync health, anonymous demand, feedback and
+API usage. Uses the cached directory and the mock AI; see [docs/WEB.md](docs/WEB.md).
+
+### Phase 3D additions
+```powershell
+.\.venv\Scripts\python -m altrulist.truly.simulate     # simulated website changes (in memory only)
+.\.venv\Scripts\python -m altrulist.web --scheduler    # optional 15-min sync loop (needs live integrations on)
+.\.venv\Scripts\python -m altrulist.directory.sync --mode incremental   # or --mode full
+```
+The webhook endpoint (`POST /api/webhooks/wordpress`) is disabled until `WP_WEBHOOK_SECRET` is set.
+See [docs/SYNC.md](docs/SYNC.md), [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md),
+[docs/WORDPRESS_PLUGIN.md](docs/WORDPRESS_PLUGIN.md).
+
 ## Safety defaults
 Live integrations, paid API calls, and outbound email are all **off** by default, and an
 emergency shutdown flag blocks everything. See [docs/SECRETS.md](docs/SECRETS.md).
+
+### Phase 3E: follow-ups and controlled research
+Conversation now continues after recommendations ("Who should I contact?", "Draft an intro email",
+"How does Covenant compare with Alford Group?"). Research is **off** by default; see
+[docs/RESEARCH.md](docs/RESEARCH.md) and [docs/RESEARCH_COSTS.md](docs/RESEARCH_COSTS.md). Tests use
+fictional fixtures only (`tests/research_fixtures.py`): `.\.venv\Scripts\python -m pytest tests/test_followup.py tests/test_research.py`.
+Flags: `RESEARCH_ENABLED`, `RESEARCH_WEB_SEARCH_ENABLED`, `RESEARCH_MAX_LEVEL`, `RESEARCH_USD_PER_*`.

@@ -49,6 +49,25 @@ class Settings:
     anthropic_price_input_per_mtok_usd: float = 0.0
     anthropic_price_output_per_mtok_usd: float = 0.0
     truly_max_llm_calls_per_session: int = 10
+    anthropic_max_attempts: int = 2  # per request, including the first try (hard cap 3)
+    wp_webhook_secret: str = field(default="", repr=False)  # HMAC secret for change notifications
+    truly_branding_file: str = ""  # optional JSON file customizing the chat widget
+    # --- live web research (everything off / zero by default) ---
+    research_enabled: bool = False  # official-site fetching (free HTTP, still needs live integrations)
+    research_web_search_enabled: bool = False  # paid independent search (needs the paid-API gate too)
+    research_max_level: int = 2  # 1 directory, 2 official site, 3 independent, 4 comparative
+    research_searches_per_conversation: int = 3
+    research_searches_per_day: int = 50
+    research_pages_per_request: int = 4
+    research_concurrency: int = 2
+    research_usd_per_conversation: float = 0.0
+    research_usd_per_day: float = 0.0
+    research_usd_per_month: float = 0.0
+    research_search_cost_usd: float = 0.01  # $10 per 1,000 searches (verified in docs, 2026-12)
+    research_model: str = ""  # falls back to ANTHROPIC_MODEL
+    research_max_output_tokens: int = 700
+    research_cache_path: str = "data/local/research_cache.json"
+    research_ttl_days: dict[str, float] = field(default_factory=dict)  # per-topic overrides
     # Approved sender identity (Chris Looney's designated business account). Letitia has no
     # email identity of her own; replies must return to this inbox.
     sender_name: str = ""
@@ -124,6 +143,27 @@ def load_settings(
         anthropic_price_input_per_mtok_usd=_float(e, "ANTHROPIC_PRICE_INPUT_PER_MTOK_USD"),
         anthropic_price_output_per_mtok_usd=_float(e, "ANTHROPIC_PRICE_OUTPUT_PER_MTOK_USD"),
         truly_max_llm_calls_per_session=_int(e, "TRULY_MAX_LLM_CALLS_PER_SESSION", 10),
+        anthropic_max_attempts=max(1, min(3, _int(e, "ANTHROPIC_MAX_ATTEMPTS", 2))),
+        truly_branding_file=e.get("TRULY_BRANDING_FILE", ""),
+        research_enabled=_flag(e, "RESEARCH_ENABLED"),
+        research_web_search_enabled=_flag(e, "RESEARCH_WEB_SEARCH_ENABLED"),
+        research_max_level=max(1, min(4, _int(e, "RESEARCH_MAX_LEVEL", 2))),
+        research_searches_per_conversation=_int(e, "RESEARCH_SEARCHES_PER_CONVERSATION", 3),
+        research_searches_per_day=_int(e, "RESEARCH_SEARCHES_PER_DAY", 50),
+        research_pages_per_request=max(1, _int(e, "RESEARCH_PAGES_PER_REQUEST", 4)),
+        research_concurrency=max(1, _int(e, "RESEARCH_CONCURRENCY", 2)),
+        research_usd_per_conversation=_float(e, "RESEARCH_USD_PER_CONVERSATION"),
+        research_usd_per_day=_float(e, "RESEARCH_USD_PER_DAY"),
+        research_usd_per_month=_float(e, "RESEARCH_USD_PER_MONTH"),
+        research_search_cost_usd=_float(e, "RESEARCH_SEARCH_COST_USD", 0.01),
+        research_model=e.get("RESEARCH_MODEL", ""),
+        research_max_output_tokens=max(50, _int(e, "RESEARCH_MAX_OUTPUT_TOKENS", 700)),
+        research_cache_path=e.get("RESEARCH_CACHE_PATH", "data/local/research_cache.json"),
+        research_ttl_days={t: _float(e, f"RESEARCH_TTL_DAYS_{t.upper()}")
+                           for t in ("contact", "pricing", "leadership", "services", "case_studies",
+                                     "reputation", "news")
+                           if e.get(f"RESEARCH_TTL_DAYS_{t.upper()}", "").strip()},
+        wp_webhook_secret=e.get("WP_WEBHOOK_SECRET", ""),
         sender_name=e.get("OUTREACH_SENDER_NAME", ""),
         sender_email=e.get("OUTREACH_SENDER_EMAIL", ""),
         sender_signature=e.get("OUTREACH_SENDER_SIGNATURE", ""),

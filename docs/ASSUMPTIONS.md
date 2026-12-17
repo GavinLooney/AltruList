@@ -21,3 +21,19 @@ WooCommerce (+ Stripe gateway), UsersWP, Elementor; public GeoDirectory REST API
 sufficient for Truly; 47 listings and 59 categories.
 New open items: the public price is $49/year (brief says $50); the custom `altrulist-billing`
 code is unread; free-vs-paid features unknown; whether renewals are Stripe Subscriptions unknown.
+
+## Phase 3D assumptions
+- Review REST field names are guessed (WP-comment style); the live site has 0 reviews, so unverified.
+- The WordPress webhook plugin does not exist yet (docs/WORDPRESS_PLUGIN.md). Polling covers the gap.
+- Registration counts require owner authorization before any live source is connected.
+- Model pricing figures used for spend estimates must be confirmed by the owner before activation.
+
+## Phase 3E assumptions (research)
+- Provider prices/limits come from Anthropic docs read 2026-12-16; confirm before activation.
+- Whether the owner wants paid independent search at all (level 2 official-site research is free).
+- Whether Anthropic web search is enabled for the organization in the Console.
+- Official-site extraction is rule-based and unverified against real sites (fixtures only); sites that
+  render content with JavaScript will yield little.
+- robots.txt/terms of specific sites are respected at runtime; legal review of automated retrieval
+  and of storing public contact details is recommended before live use.
+- Cache invalidation on WordPress listing changes is not yet wired.

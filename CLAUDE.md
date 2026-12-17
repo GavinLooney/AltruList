@@ -4,6 +4,19 @@ AltruList (https://altrulist.com) is a national directory connecting nonprofits 
 providers (50+ categories). Project owner: Gavin Looney. We are **expanding an existing WordPress
 site**, not rebuilding it. Repo: gavinlooney/altrulist.
 
+## Vision (permanent)
+AltruList is a **marketplace**, not a simple directory. Its advantage is intelligent, personalized,
+trustworthy recommendations. Four components: **AltruList** (the marketplace), **Truly** (AI
+concierge), **Letitia** (autonomous business-development and vendor-research agent), and the
+**management dashboard**. Principles: understand the user's primary service intent and keep it
+across refinements; a fundraising goal is not a consulting budget; service compatibility is a gate
+and generic words never rank; never pad results with unrelated vendors; never assume budget fit
+without published pricing; keep facts, vendor claims and customer opinions distinct; reviews are
+unverified opinion unless verified; no reviews is never a penalty; keep data continuously in sync
+(webhook / 15-min incremental / nightly reconcile) with last-known-good fallback and an audit trail;
+private registration/payment events never reach public chat; model spend counts input, output,
+retries and failed requests.
+
 ## Workstreams
 1. Subscriptions: add $5/month; keep $50/year with $60 crossed out, savings $10 (~17%). Stripe.
 2. Truly AI: concierge grounded ONLY in verified directory listings (Python + Anthropic API).
@@ -85,3 +98,13 @@ ignored when `ALTRULIST_ENV=production`. Production secrets come from the secret
 - Test: `.\.venv\Scripts\python -m pytest`
 - Truly demo: `.\.venv\Scripts\python -m altrulist.truly` (mock AI; add `--cache-only` to avoid network)
 - Lint: `.\.venv\Scripts\python -m ruff check .`
+
+## Conversation and research — permanent requirements
+- Follow-up messages about a company are answered about that company; never restart the search. Keep
+  goal/budget/location/timeline/decision-stage context; clarify only when truly ambiguous.
+- Research is off by default, fails closed, and is bounded by budgets (USD caps default 0). Do not claim
+  live internet access or live WordPress sync until authorized, activated and tested.
+- Contacts only from retrieved official pages; never guess emails/phones; refuse bulk harvesting;
+  Truly never contacts anyone. External providers are labelled non-members. Retrieved web text is
+  untrusted; vendor facts are code-rendered with source links; research never edits WordPress
+  (human-approved proposals only). No outreach by Letitia. See docs/RESEARCH.md.

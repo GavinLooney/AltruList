@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Truly admin (local)</title>
+<link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+<header class="bar"><h1>Truly admin <small>local only</small></h1>
+  <div><button id="refresh" type="button">Refresh directory</button>
+  <button id="sync-inc" type="button">Sync now</button>
+  <button id="sync-full" type="button">Full reconcile</button>
+  <button id="pages" type="button">Check site pages</button>
+  <button id="pause" type="button">Pause chat</button>
+  <button id="emergency" type="button" class="danger">Emergency shutdown</button>
+  <button id="reload" type="button">Reload</button></div></header>
+<p id="msg" class="muted" role="status"></p>
+<main id="grid" class="grid"></main>
+<script src="/admin.js"></script>
+</body>
+</html>

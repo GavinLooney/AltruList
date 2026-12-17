@@ -55,17 +55,28 @@ def validate_intro(text: str, all_names: Iterable[str]) -> str | None:
     return t
 
 
+def _digits(s: str) -> str:
+    d = re.sub(r"\D", "", s)
+    return d[1:] if len(d) == 11 and d.startswith("1") else d
+
+
 def audit_reply(text: str, *, intro: str, allowed_urls: Iterable[str],
-                shown_names: Iterable[str], all_names: Iterable[str]) -> list[str]:
-    """Return a list of violations (empty = reply is acceptable)."""
+                shown_names: Iterable[str], all_names: Iterable[str],
+                allowed_contacts: Iterable[str] = ()) -> list[str]:
+    """Return a list of violations (empty = reply is acceptable).
+
+    `allowed_contacts` are PUBLIC BUSINESS contact values (emails / phone numbers) that came from a
+    retrieved, cited company page. Any other email or phone number in a reply is a violation."""
     problems: list[str] = []
     allowed = {u.rstrip("/").lower() for u in allowed_urls}
     for u in _URL.findall(text):
         if u.rstrip("/.,;").rstrip("/").lower() not in allowed:
             problems.append(f"unexpected URL: {u[:60]}")
-    if _EMAIL.search(text):
+    ok = {c.lower() for c in allowed_contacts}
+    ok_digits = {_digits(c) for c in ok if _digits(c)}
+    if any(e.lower() not in ok for e in _EMAIL.findall(text)):
         problems.append("email address in reply")
-    if _PHONE.search(text):
+    if any(_digits(p) not in ok_digits for p in _PHONE.findall(text)):
         problems.append("phone number in reply")
     shown = {n.lower() for n in shown_names}
     others = [n for n in all_names if n.lower() not in shown]
