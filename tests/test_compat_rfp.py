@@ -241,3 +241,32 @@ def test_what_is_an_rfp_is_advice_not_a_builder(fund_snapshot):
     r = start(t)("What is an RFP?")
     assert r.kind != "rfp"
     assert re.search(r"rfp|proposal", r.text, re.IGNORECASE) or r.kind in ("unrelated", "advice")
+
+
+# ---------------- verified badges ----------------
+def test_badge_requires_human_approved_cited_findings_and_advantage_is_bounded(fund_snapshot, tmp_path):
+    from altrulist.research import ProposalQueue
+    from altrulist.truly import verification as v
+    from altrulist.wordpress.geodir import listing_from_api  # noqa: F401
+    q = ProposalQueue(tmp_path / "q.json")
+    t, svc, *_ = make(fund_snapshot)
+    svc.simulated = False
+    svc.proposals = q
+    from tests.test_research import run
+    cov = next(x for x in fund_snapshot.listings if x.id == 302)
+    run(svc, cov, "credibility")
+    pending = q.pending()
+    assert pending and v.badges_from_queue(q) == {}  # nothing before approval
+    q.approve(pending[0].id, "Gavin")
+    badges = v.badges_from_queue(q)
+    assert badges[302].level == "evidence_reviewed" and badges[302].items[0].source_url.startswith("https://")
+    assert v.clamp_advantage(5) == v.MAX_ADVANTAGE and v.clamp_advantage(-1) == 0.0
+    t.badges, t.verified_advantage = badges, 0.0
+    sid = t.start_session()
+    base = [r.listing.id for r in t.handle(sid, JOURNEY_1).recommendations]
+    sid2 = t.start_session()
+    t.verified_advantage = 0.1
+    boosted = t.handle(sid2, JOURNEY_1).recommendations
+    assert {r.listing.id for r in boosted} == set(base) or 302 in {r.listing.id for r in boosted}
+    cov_rec = next((r for r in boosted if r.listing.id == 302), None)
+    assert cov_rec is None or any("Evidence reviewed" in x for x in cov_rec.reasons)

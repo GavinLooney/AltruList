@@ -14,19 +14,18 @@ _FONT = re.compile(r"^[A-Za-z0-9 ,'\"_-]{1,120}$")
 @dataclass(frozen=True)
 class Branding:
     name: str = "Truly"
-    tagline: str = "Find nonprofit service providers"
-    primary_color: str = "#1f6f5c"
-    accent_color: str = "#f2a900"
+    tagline: str = "Your AI Nonprofit Concierge"
+    primary_color: str = "#1b5271"
+    accent_color: str = "#64c5b8"
     text_color: str = "#1d2b2a"
     background_color: str = "#ffffff"
     font_family: str = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
     launcher_label: str = "Ask Truly"
     position: str = "right"  # right | left
-    welcome: str = ("Hi, I'm Truly. I help nonprofits find service providers listed on AltruList. "
-                    "What kind of help do you need?")
+    welcome: str = "Hi, I'm Truly. How can I help your nonprofit today?"
     suggestions: tuple[str, ...] = field(default_factory=lambda: (
-        "I need a grant writer", "Help with our website", "Compare two providers",
-        "How do I list my business?"))
+        "Find a consultant", "Research a company", "Compare providers", "Create an RFP",
+        "Ask a nonprofit question"))
     logo_text: str = "T"
 
     @classmethod

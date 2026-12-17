@@ -69,15 +69,25 @@
 
   var launcher = el("button", "launcher");
   launcher.type = "button";
-  var launcherIcon = el("span", "launcher-icon", "T");
+  // Truly's own mark (static, trusted SVG constant; no server data is ever inserted as markup)
+  var LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b78a3"/><stop offset="1" stop-color="#174e68"/></linearGradient></defs><circle cx="32" cy="32" r="32" fill="url(#tg)"/><rect x="16" y="19" width="32" height="8" rx="4" fill="#fff"/><rect x="28" y="19" width="8" height="29" rx="4" fill="#fff"/><path class="spark" d="M49 8 L51.2 14.2 L57.5 16.5 L51.2 18.8 L49 25 L46.8 18.8 L40.5 16.5 L46.8 14.2 Z" fill="#64c5b8"/><path class="spark2" d="M55 27 L56 29.7 L58.7 30.7 L56 31.7 L55 34.4 L54 31.7 L51.3 30.7 L54 29.7 Z" fill="#fff" opacity=".9"/></svg>';
+  function logoNode(cls) {
+    var s = el("span", cls);
+    var doc = new DOMParser().parseFromString(LOGO, "image/svg+xml");  // parsed as XML: no script/HTML injection path
+    s.appendChild(document.importNode(doc.documentElement, true));
+    return s;
+  }
+  var launcherIcon = logoNode("launcher-icon");
   var launcherLabel = el("span", "launcher-label", "Ask Truly");
-  launcher.append(launcherIcon, launcherLabel);
+  launcher.append(launcherLabel, launcherIcon);
   launcher.setAttribute("aria-haspopup", "dialog");
+  launcher.setAttribute("aria-label", "Ask Truly, your AI nonprofit concierge");
+  setTimeout(function () { launcher.classList.add("compact"); }, 9000);  // label tucks away after a few seconds
 
   var panel = el("section", "panel");
   panel.setAttribute("role", "dialog"); panel.setAttribute("aria-label", "Truly chat");
   var header = el("header", "header");
-  var logo = el("div", "logo", "T");
+  var logo = logoNode("logo");
   var titles = el("div", "titles");
   var title = el("div", "title", "Truly"); var tagline = el("div", "tagline", "");
   titles.append(title, tagline);
@@ -223,6 +233,20 @@
     log.appendChild(q); scrollDown();
   }
 
+  function downloadRfp(fmt, btn) {
+    btn.disabled = true;
+    api("/api/rfp", { session_id: state.sid, format: fmt }).then(function (r) {
+      btn.disabled = false;
+      if (r.status !== 200) { addNote((r.body && r.body.message) || "No RFP draft yet."); return; }
+      var types = { md: "text/markdown", html: "text/html", txt: "text/plain" };
+      var blob = new Blob([r.body.content], { type: (types[fmt] || "text/plain") + ";charset=utf-8" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = r.body.filename || "AltruList-RFP." + fmt;
+      root.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    }, function () { btn.disabled = false; addNote("Couldn't download the draft. Try again."); });
+  }
+
   function renderReply(r) {
     addBubble("bot", function (b) {
       if (r.text) { var p = el("div", "text"); richText(p, r.text); b.appendChild(p); }
@@ -235,6 +259,15 @@
         b.appendChild(d);
       }
       (r.extras || []).forEach(function (t) { var n = el("div", "extra"); richText(n, t); b.appendChild(n); });
+      if (r.rfp && r.rfp.formats) {
+        var ra = el("div", "actions");
+        r.rfp.formats.forEach(function (f) {
+          var bt = el("button", "btn", "Download RFP (." + f + ")"); bt.type = "button";
+          bt.addEventListener("click", function () { downloadRfp(f, bt); });
+          ra.appendChild(bt);
+        });
+        b.appendChild(ra);
+      }
       if (r.sources && r.sources.length) {
         var sd = el("details", "body"); sd.appendChild(el("summary", null, "Sources (" + r.sources.length + ")"));
         var ul = el("ul", "sources");
@@ -263,8 +296,9 @@
   // ---------- behaviour ----------
   function setBusy(v) { state.busy = v; input.disabled = v; send.disabled = v; panel.classList.toggle("busy", v); if (!v && state.open) input.focus(); }
 
+  var listingId = script && script.dataset.listingId ? parseInt(script.dataset.listingId, 10) : null;
   function startSession() {
-    return api("/api/session", {}).then(function (r) {
+    return api("/api/session", listingId ? { listing_id: listingId } : {}).then(function (r) {
       if (r.status !== 200) throw new Error(r.body && r.body.message || "Couldn't start a conversation.");
       state.sid = r.body.session_id; return r.body;
     });
@@ -368,8 +402,8 @@
     s.setProperty("--primary", b.primary_color); s.setProperty("--accent", b.accent_color);
     s.setProperty("--text", b.text_color); s.setProperty("--bg", b.background_color);
     s.setProperty("--font", b.font_family);
-    title.textContent = b.name; tagline.textContent = b.tagline; logo.textContent = b.logo_text;
-    launcherLabel.textContent = b.launcher_label; launcherIcon.textContent = b.logo_text;
+    title.textContent = b.name; tagline.textContent = b.tagline;
+    launcherLabel.textContent = b.launcher_label;
     wrap.classList.toggle("left", b.position === "left");
     document.title = document.title || b.name;
   }

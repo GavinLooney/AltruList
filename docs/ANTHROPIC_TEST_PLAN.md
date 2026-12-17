@@ -52,3 +52,32 @@ Only after written authorization: set the gates in docs/RESEARCH.md §9 with `RE
 `RESEARCH_USD_PER_DAY=0.25`, Haiku 5.5 prices, then run ONE conversation that asks for a company's
 reputation (≤ 3 searches, ≈ $0.03–0.04). Check the dashboard cost against the provider invoice, the
 cited sources, and that no customer data appears in the logged query. Abort on any mismatch.
+
+## Phase 3F: how to run the authorized $0.25 test (owner steps; never paste the key into chat)
+1. In the Anthropic Console create a NEW key named "altrulist-dev-test" with a monthly limit of $5 or less.
+2. In `C:\Users\gavin\altrulist` create the file `.env` (it is git-ignored) with exactly:
+   ```
+   ALTRULIST_ENV=dev
+   ALTRULIST_LIVE_INTEGRATIONS=true
+   ALTRULIST_ALLOW_PAID_API_CALLS=true
+   ANTHROPIC_API_KEY=<paste your key here, in the file only>
+   ANTHROPIC_MODEL=claude-haiku-5-5
+   ANTHROPIC_PRICE_INPUT_PER_MTOK_USD=0.10
+   ANTHROPIC_PRICE_OUTPUT_PER_MTOK_USD=0.50
+   ANTHROPIC_MAX_OUTPUT_TOKENS=300
+   ANTHROPIC_DAILY_USD_BUDGET=0.15
+   ANTHROPIC_DAILY_TOKEN_BUDGET=200000
+   TRULY_MAX_LLM_CALLS_PER_SESSION=6
+   RESEARCH_ENABLED=true
+   RESEARCH_WEB_SEARCH_ENABLED=true
+   RESEARCH_MAX_LEVEL=3
+   RESEARCH_MODEL=claude-haiku-5-5
+   RESEARCH_USD_PER_CONVERSATION=0.06
+   RESEARCH_USD_PER_DAY=0.08
+   RESEARCH_USD_PER_MONTH=0.08
+   RESEARCH_SEARCHES_PER_CONVERSATION=3
+   ```
+   (Confirm the two prices against the Anthropic pricing page first; the script refuses to run
+   if the budgets add up to more than $0.25.) Optionally edit the file with `notepad .env`.
+3. Run: `.\.venv\Scripts\python scripts\anthropic_scoped_test.py` and send me the printed output
+   (it never prints the key). Then delete the key from `.env` or revoke it in the Console.

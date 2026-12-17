@@ -1,0 +1,9 @@
+body{font-family:system-ui,sans-serif;margin:0;background:#eaf6f4;color:#174e68}
+main{max-width:980px;margin:0 auto;padding:32px 20px}
+h1{margin:0 0 4px}p.sub{margin:0 0 24px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+.card{background:#fff;border-radius:16px;padding:20px;text-align:center;box-shadow:0 2px 12px rgba(23,78,104,.12)}
+.card img.big{width:150px;height:150px}.sizes{display:flex;gap:14px;justify-content:center;align-items:center;margin:14px 0}
+.sizes img{display:block}.pill{display:inline-flex;align-items:center;gap:8px;background:#1b5271;color:#fff;border-radius:999px;padding:6px 16px 6px 6px;font-weight:600}
+.pill img{width:36px;height:36px}.tag{font-size:13px;color:#4a6a78}.rec{outline:3px solid #64c5b8}
+h2{margin:6px 0 2px;font-size:18px}

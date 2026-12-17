@@ -69,3 +69,10 @@ Conversation now continues after recommendations ("Who should I contact?", "Draf
 [docs/RESEARCH.md](docs/RESEARCH.md) and [docs/RESEARCH_COSTS.md](docs/RESEARCH_COSTS.md). Tests use
 fictional fixtures only (`tests/research_fixtures.py`): `.\.venv\Scripts\python -m pytest tests/test_followup.py tests/test_research.py`.
 Flags: `RESEARCH_ENABLED`, `RESEARCH_WEB_SEARCH_ENABLED`, `RESEARCH_MAX_LEVEL`, `RESEARCH_USD_PER_*`.
+
+### Phase 3F: live research, compatibility, comparisons, RFPs, Truly branding
+- Truly page `/truly`, logo concepts `/logos`, vendor-page demo `/vendor-demo` (`data-listing-id` on the script tag).
+- Real official-site check: `RESEARCH_ENABLED=true ALTRULIST_LIVE_INTEGRATIONS=true .\.venv\Scripts\python scripts\live_site_check.py 302 536`
+- Browser tests (Edge via Playwright): start the app, then `.\.venv\Scripts\python scripts\browser_check.py http://127.0.0.1:8765 <admin-token>`
+- Scoped paid test (after you configure `.env`, see docs/ANTHROPIC_TEST_PLAN.md): `scripts\anthropic_scoped_test.py`
+- Launch plan: [docs/LAUNCH.md](docs/LAUNCH.md)

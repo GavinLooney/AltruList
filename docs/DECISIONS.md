@@ -93,3 +93,15 @@
 42. **External providers** are labelled "not an AltruList member", never ranked with members, and
     recorded as leads for Letitia; research findings go to a human-approval proposal queue and never
     write WordPress.
+
+## Phase 3F decisions
+43. **Compatibility is categorical** (confirmed / potential / mismatch / unknown) with the source of each
+    judgement; a numeric coverage figure is optional, off by default, weights configurable.
+44. **Research enriches credibility only through independent corroboration**; the company's own
+    statements add *claims*, customer opinions never raise the level; fixtures never enrich anything.
+45. **Listing changes purge/expire cached research** (website change = purge; category/area change = services
+    and coverage expire); extraction rule changes bump the cache schema.
+46. **RFP drafts are customer-owned text**: built by interview, exportable (md/html/txt), never sent or published.
+47. **Verified badges come only from human-approved, cited research findings**; the recommendation
+    advantage is capped at 0.10, default 0, and cannot promote providers that fail the service gate.
+48. **Truly brand**: original SVG T mark in AltruList blue/teal; widget builds it via DOMParser (no innerHTML).

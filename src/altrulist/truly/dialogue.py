@@ -12,7 +12,7 @@ from datetime import date
 from altrulist.directory import DirectoryIndex, Match
 from altrulist.directory.search import _STATES
 
-from . import compat, nlu
+from . import compat, nlu, verification
 from . import followup as fup
 from . import rfp as rfpmod
 from .events import EventLog, band
@@ -118,6 +118,8 @@ class Truly(fup.FollowupMixin):
         # Optional ResearchService (altrulist.research). None = Truly answers from the directory only.
         self.research = research
         self.compat_config = compat.CompatConfig()
+        self.badges: dict[int, verification.Badge] = {}  # earned only through human-approved evidence
+        self.verified_advantage = 0.0  # configurable, capped, off by default
         self.research_enabled, self.research_search_enabled = research_enabled, research_search_enabled
         self.research_gate = research_gate
         self.external_leads = external_leads if external_leads is not None else _leads()
@@ -149,6 +151,23 @@ class Truly(fup.FollowupMixin):
     # ---- public API -----------------------------------------------------------------
     def start_session(self) -> str:
         return self.store.create().id
+
+    def set_listing_context(self, session_id: str, listing_id: int) -> dict[str, object] | None:
+        """Vendor-page 'Ask Truly': start the conversation already focused on one listing."""
+        s = self.store.get(session_id)
+        x = next((y for y in self.index.snapshot.listings if y.id == listing_id), None)
+        if s is None or x is None:
+            return None
+        s.focus_id = x.id
+        s.rec_order = [x.id]
+        s.discussed = [x.id]
+        s.stage = "evaluating"
+        n = x.name
+        return {"welcome": f"Hi, I'm Truly. Ask me anything about {n}, or how it could fit your nonprofit.",
+                "suggestions": [f"Tell me about {n}", f"Is {n} a good fit for us?",
+                                f"Who should I contact at {n}?", f"Compare {n} with similar providers",
+                                "Draft an introductory email"],
+                "listing": {"id": x.id, "name": n}}
 
     def end_session(self, session_id: str) -> bool:
         return self.store.delete(session_id)
@@ -447,6 +466,10 @@ class Truly(fup.FollowupMixin):
                 sections.append((svc, rank(self.index, sub, self.weights, 2, self.today, self.kb)))
         else:
             sections.append((None, rank(self.index, needs, self.weights, 4, self.today, self.kb)))
+        if self.badges and self.verified_advantage > 0:
+            sections = [(n, dataclasses.replace(rr, recommendations=tuple(
+                verification.apply_advantage(list(rr.recommendations), self.badges, self.verified_advantage))))
+                for n, rr in sections]
         if s.rejected:  # providers the customer ruled out stay out
             sections = [(n, dataclasses.replace(rr, recommendations=tuple(
                 r for r in rr.recommendations if r.listing.id not in s.rejected))) for n, rr in sections]

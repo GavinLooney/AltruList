@@ -317,3 +317,38 @@ def test_http_server_end_to_end(app):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ---------------- Phase 3F: branding, vendor context, RFP export ----------------
+def test_truly_branding_defaults_and_logo_routes(app):
+    st, d = post(app, "/api/session", {})
+    assert d["welcome"] == "Hi, I'm Truly. How can I help your nonprofit today?"
+    assert d["suggestions"] == ["Find a consultant", "Research a company", "Compare providers",
+                                "Create an RFP", "Ask a nonprofit question"]
+    cfg = json.loads(app.handle("GET", "/api/config", {"Host": "x"}, b"", "1.2.3.4").body)
+    assert cfg["branding"]["tagline"] == "Your AI Nonprofit Concierge" and cfg["branding"]["launcher_label"] == "Ask Truly"
+    for path in ("/truly", "/logos", "/vendor-demo", "/truly-logo.svg", "/truly-logo-b.svg", "/truly-logo-c.svg"):
+        assert app.handle("GET", path, {}, b"", ME).status == 200
+    svg = app.handle("GET", "/truly-logo.svg", {}, b"", ME).body.decode()
+    assert "<script" not in svg and "viewBox" in svg
+
+
+def test_vendor_specific_session_focuses_the_listing(app):
+    lid = app.truly.index.snapshot.listings[0].id
+    st, d = post(app, "/api/session", {"listing_id": lid})
+    assert d["listing"]["id"] == lid and "Ask me anything about" in d["welcome"]
+    s = app.truly.store.get(d["session_id"])
+    assert s.focus_id == lid and s.rec_order == [lid]
+    st, d2 = post(app, "/api/session", {"listing_id": 99999999})
+    assert "listing" not in d2
+
+
+def test_rfp_download_endpoint(app):
+    st, d = post(app, "/api/session", {})
+    sid = d["session_id"]
+    assert post(app, "/api/rfp", {"session_id": sid, "format": "md"})[0].status == 404
+    st, r = post(app, "/api/chat", {"session_id": sid, "message": "create an RFP"})
+    assert r["rfp"]["formats"] == ["md", "html", "txt"]
+    st, doc = post(app, "/api/rfp", {"session_id": sid, "format": "html"})
+    assert st.status == 200 and doc["filename"].endswith(".html") and "Request for Proposals" in doc["content"]
+    assert post(app, "/api/rfp", {"session_id": "x" * 43, "format": "md"})[0].status == 404

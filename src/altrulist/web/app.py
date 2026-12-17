@@ -53,6 +53,14 @@ CONTENT_KINDS = ("listing.upsert", "listing.unpublish", "listing.delete", "revie
 STATIC_ROUTES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/chat": ("chat.html", "text/html; charset=utf-8"),
+    "/truly": ("chat.html", "text/html; charset=utf-8"),
+    "/logos.css": ("logos.css", "text/css; charset=utf-8"),
+    "/logos": ("logos.html", "text/html; charset=utf-8"),
+    "/vendor-demo": ("vendor-demo.html", "text/html; charset=utf-8"),
+    "/truly-logo.svg": ("truly-logo.svg", "image/svg+xml"),
+    "/truly-logo-a.svg": ("truly-logo-a.svg", "image/svg+xml"),
+    "/truly-logo-b.svg": ("truly-logo-b.svg", "image/svg+xml"),
+    "/truly-logo-c.svg": ("truly-logo-c.svg", "image/svg+xml"),
     "/admin": ("admin.html", "text/html; charset=utf-8"),
     "/widget.js": ("widget.js", "text/javascript; charset=utf-8"),
     "/widget.css": ("widget.css", "text/css; charset=utf-8"),
@@ -247,13 +255,18 @@ class WebApp:
                 self.stats["rate_limited"] += 1
                 return _err(429, "rate_limited", "Too many new conversations. Please wait a "
                             "moment.", {**cors, "Retry-After": "60"})
+            b = self.config.branding
+            lid = data.get("listing_id")
             with self.lock:
                 sid = self.truly.start_session()
+                ctx = self.truly.set_listing_context(sid, lid) if (
+                    isinstance(lid, int) and not isinstance(lid, bool)) else None
             self.stats["sessions"] += 1
-            b = self.config.branding
-            return _json(200, {"session_id": sid, "welcome": b.welcome,
-                               "suggestions": list(b.suggestions),
-                               "idle_minutes": int(self.truly.store.config.idle_ttl_s // 60)}, cors)
+            out = {"session_id": sid, "welcome": b.welcome, "suggestions": list(b.suggestions),
+                   "idle_minutes": int(self.truly.store.config.idle_ttl_s // 60)}
+            if ctx:  # a vendor-page "Ask Truly" button: talk about that listing right away
+                out.update(ctx)
+            return _json(200, out, cors)
         sid = data.get("session_id")
         if not isinstance(sid, str) or not SESSION_ID_RE.match(sid):
             self.stats["bad_request"] += 1

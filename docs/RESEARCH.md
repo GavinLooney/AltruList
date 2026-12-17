@@ -97,3 +97,11 @@ Official-site only (free): `RESEARCH_ENABLED=true`, `ALTRULIST_LIVE_INTEGRATIONS
 Plus independent search (paid): `RESEARCH_WEB_SEARCH_ENABLED=true`, `ALTRULIST_ALLOW_PAID_API_CALLS=true`,
 `ANTHROPIC_API_KEY`, `RESEARCH_MODEL` (e.g. `claude-haiku-5-5`), `ANTHROPIC_PRICE_*` per MTok, non-zero
 `RESEARCH_USD_*` caps, `RESEARCH_MAX_LEVEL=3`. Run the scoped test in `ANTHROPIC_TEST_PLAN.md` first.
+
+## 10. Live results and known extraction limits (2026-12-17, official sites, read-only)
+Tested 12 real listings. Works well on server-rendered sites (team pages, contact pages, menus). Known limits:
+a listing website that no longer resolves (reported as a possibly outdated listing); sites whose robots.txt
+blocks all automated reads (respected, nothing read); script-rendered content is not executed (we read menus,
+meta descriptions and embedded server HTML only; a headless-browser tier is a separate, costlier decision);
+generic marketing copy can yield low-value "services" lines; testimonial names are no longer mistaken for
+leadership; statistics ("$475 million raised") are no longer mistaken for prices.
