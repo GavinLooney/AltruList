@@ -27,6 +27,7 @@ from ..research.safety import registrable
 from .verification import BADGE_FIELDS, EVIDENCE_REVIEWED, Badge, BadgeItem
 
 MAX_ITEMS = 8
+MAX_PENDING_PER_LISTING = 3
 VALID_DAYS = 365
 RENEW_WINDOW_DAYS = 60
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,24}$")
@@ -160,8 +161,10 @@ class VerificationApplications:
         today = today or date.today()
         with self._lock:
             prior = [a for a in self.items if a.listing_id == listing_id]
-            if any(a.status == "pending" for a in prior):
-                raise ApplicationError("An application for this listing is already under review.")
+            # A cap (not a single slot) so a stranger's junk application cannot lock the real owner out.
+            if sum(1 for a in prior if a.status == "pending") >= MAX_PENDING_PER_LISTING:
+                raise ApplicationError("Several applications for this listing are already under review. "
+                                       "Please try again after a reviewer has processed them.")
             renew = next((a for a in prior if a.status == "approved"), None)
             if renew is not None and a_days_left(renew, today) > RENEW_WINDOW_DAYS:
                 raise ApplicationError("This listing is already verified. You can renew within "

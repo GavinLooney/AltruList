@@ -223,6 +223,7 @@ def build_app(*, cache_path: Path | None, live: bool, branding_file: str | None,
     app.research = stack
     app.ai_note = ai_note
     app.applications = apps
+    app.admin_audit = AuditLog(Path("data/local/admin_audit.jsonl"))
     if os.environ.get("ALTRULIST_ACCOUNTS", "").strip().lower() in ("1", "true", "yes"):
         app.accounts = AccountStore("data/local/accounts.json", os.environ.get("ACCOUNT_TOKEN_SECRET", ""))
         app.config.dev_accounts = os.environ.get("ALTRULIST_DEV_ACCOUNTS", "").strip().lower() in ("1", "true", "yes")

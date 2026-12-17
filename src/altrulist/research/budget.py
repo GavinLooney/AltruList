@@ -74,6 +74,15 @@ class ResearchBudget:
         self._active = 0
         self.enabled = True  # dashboard switch (separate from configuration flags)
         self.denials: dict[str, int] = {}
+        if self.log_path and self.log_path.exists():  # spend history survives restarts
+            for line in self.log_path.read_text(encoding="utf-8").splitlines()[-20000:]:
+                try:
+                    r = json.loads(line)
+                    if isinstance(r, dict) and "day" in r and "kind" in r and "usd" in r:
+                        r.setdefault("conv", "")
+                        self.events.append(r)
+                except ValueError:
+                    continue
 
     # ---- accounting -----------------------------------------------------------------------
     def _day(self) -> str:

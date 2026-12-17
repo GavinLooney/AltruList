@@ -38,8 +38,9 @@ def test_submit_validation():
         args = {"listing_id": 1, "email": "v@example.org", "items": ITEMS, **bad}
         with pytest.raises(ApplicationError):
             va.submit(args["listing_id"], args["email"], args["items"], {1, 2})
-    submit(va)
-    with pytest.raises(ApplicationError):  # one open application per listing
+    for _ in range(3):
+        submit(va, email="v@example.org")
+    with pytest.raises(ApplicationError):  # bounded, so junk can't lock the real owner out forever
         submit(va)
 
 

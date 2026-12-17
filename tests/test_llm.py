@@ -194,3 +194,33 @@ def test_mock_intro_passes_validation_for_every_kind(convo_snapshot):
         ctx = IntroContext(kind, {}, 2)
         assert validate_intro(MockLLM().write_intro(ctx), names), kind
         assert template_intro(ctx)
+
+
+# ---- spending history survives restarts; lifetime ceiling -----------------------------------------
+def test_usage_history_survives_restart_and_lifetime_cap_blocks(tmp_path):
+    from altrulist.common import load_settings
+    from altrulist.truly.llm import BudgetExceeded, BudgetGuard, UsageTracker
+    log = tmp_path / "u.jsonl"
+    s = load_settings({"ANTHROPIC_DAILY_USD_BUDGET": "5", "ANTHROPIC_DAILY_TOKEN_BUDGET": "10000000",
+                       "ANTHROPIC_PRICE_INPUT_PER_MTOK_USD": "1", "ANTHROPIC_PRICE_OUTPUT_PER_MTOK_USD": "1",
+                       "ANTHROPIC_LIFETIME_USD_CAP": "0.25"})
+    t1 = UsageTracker(log)
+    t1.record("m", 1000, 100, 0.24, "test")
+    t2 = UsageTracker(log)  # "restart": a fresh process must see what was already spent
+    assert t2.lifetime_usd() == 0.24 and t2.today()["est_cost_usd"] == 0.24
+    g = BudgetGuard(s, t2)
+    g.check(10, 10)  # small call still fits under the 0.25 ceiling
+    with pytest.raises(BudgetExceeded):
+        g.check(900_000, 100_000)  # would pass the daily budget but not the lifetime ceiling
+    t2.record("m", 1, 1, 0.02, "test")
+    with pytest.raises(BudgetExceeded):
+        BudgetGuard(s, UsageTracker(log)).check(100_000, 100_000)
+
+
+def test_research_budget_history_survives_restart(tmp_path):
+    from altrulist.research.budget import ResearchBudget, ResearchLimits
+    log = tmp_path / "r.jsonl"
+    b1 = ResearchBudget(ResearchLimits(), log_path=log)
+    b1.record("search", "c1", 0.011)
+    b2 = ResearchBudget(ResearchLimits(), log_path=log)
+    assert round(b2.spend("day"), 3) == 0.011

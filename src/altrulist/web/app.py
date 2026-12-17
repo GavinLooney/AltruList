@@ -12,6 +12,7 @@ Security model (see docs/WEB.md):
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -164,6 +165,7 @@ class WebApp:
         self.scheduler: Any = None
         self._sso_guard = sso.ReplayGuard(clock)
         self.advantage = 0.0
+        self.admin_audit: Any = None  # hash-chained AuditLog of administrator actions (no content)
         self.applications: VerificationApplications | None = None
         self.accounts: AccountStore | None = None  # set by the server when accounts are enabled
         self.research: Any = None  # ResearchStack (set by the server); None = directory-only Truly
@@ -672,6 +674,17 @@ class WebApp:
 
     # ------------------------------------------------------------------ admin
     def _admin_api(self, method: str, path: str, h: dict[str, str], body: bytes) -> Response:
+        res = self._admin_api_inner(method, path, h, body)
+        if method == "POST" and self.admin_audit is not None:  # every admin action leaves a tamper-evident trace
+            op = ""
+            with contextlib.suppress(ValueError, AttributeError, UnicodeDecodeError):
+                op = str(json.loads(body.decode("utf-8")).get("op", ""))[:24]
+            self.admin_audit.record(secrets.token_hex(6), "admin.action", None,
+                                    "ok" if res.status < 400 else f"http_{res.status}",
+                                    f"{path.removeprefix('/api/admin/')[:30]} {op}".strip(), "admin")
+        return res
+
+    def _admin_api_inner(self, method: str, path: str, h: dict[str, str], body: bytes) -> Response:
         if path == "/api/admin/summary" and method == "GET":
             return _json(200, self.summary())
         if method != "POST":

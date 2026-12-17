@@ -410,3 +410,14 @@ def test_oversize_body_gets_413_reliably_without_connection_reset(app):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_admin_actions_are_audited_without_content(app):
+    from altrulist.directory.changes import AuditLog
+    app.admin_audit = AuditLog(None)
+    cookie = {"Cookie": "truly_admin=" + app._session_cookie_value(), "Content-Type": "application/json", "Host": "localhost:8765"}
+    r = app.handle("POST", "/api/admin/pause", cookie, b'{"paused": true}', ME)
+    assert r.status == 200
+    row = app.admin_audit.rows[-1]
+    assert row["kind"] == "admin.action" and row["outcome"] == "ok" and "pause" in row["detail"]
+    assert app.admin_audit.verify() is True

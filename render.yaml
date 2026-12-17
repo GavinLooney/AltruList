@@ -1,0 +1,28 @@
+# Render Blueprint for a STAGING Truly service. Not applied: nothing is purchased until the owner approves.
+# Secrets are declared with `sync: false` so Render asks for them in its dashboard; none live in this file.
+services:
+  - type: web
+    name: truly-staging
+    runtime: docker
+    plan: starter            # ~$7/mo; see docs/HOSTING.md
+    healthCheckPath: /healthz
+    autoDeploy: false
+    disk:
+      name: truly-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - {key: ALTRULIST_ENV, value: staging}
+      - {key: ALTRULIST_LIVE_INTEGRATIONS, value: "true"}      # read-only WordPress sync
+      - {key: ALTRULIST_ACCOUNTS, value: "true"}
+      - {key: ALTRULIST_TRUST_PROXY, value: "true"}
+      - {key: ALTRULIST_ADMIN_REMOTE, value: "true"}
+      - {key: TRULY_EXTRA_ARGS, value: "--allow-origin https://STAGING-SITE-HOSTNAME"}
+      - {key: ALTRULIST_SIGNIN_URL, value: "https://STAGING-SITE-HOSTNAME/login/"}
+      - {key: ALTRULIST_ADMIN_TOKEN, sync: false}
+      - {key: ALTRULIST_ADMIN_ALLOWED_IPS, sync: false}
+      - {key: WP_WEBHOOK_SECRET, sync: false}
+      - {key: WP_SSO_SECRET, sync: false}
+      - {key: ACCOUNT_TOKEN_SECRET, sync: false}
+      # AI stays OFF until separately approved: add ALTRULIST_ALLOW_PAID_API_CALLS, ANTHROPIC_* and
+      # ANTHROPIC_LIFETIME_USD_CAP, and append --ai to TRULY_EXTRA_ARGS.

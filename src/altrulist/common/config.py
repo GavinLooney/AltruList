@@ -49,6 +49,7 @@ class Settings:
     anthropic_price_input_per_mtok_usd: float = 0.0
     anthropic_price_output_per_mtok_usd: float = 0.0
     truly_max_llm_calls_per_session: int = 10
+    anthropic_lifetime_usd_cap: float = 0.0  # >0: total ever spendable (all days); the hard authorization ceiling
     anthropic_max_attempts: int = 2  # per request, including the first try (hard cap 3)
     wp_webhook_secret: str = field(default="", repr=False)  # HMAC secret for change notifications
     wp_sso_secret: str = field(default="", repr=False)  # HS256 secret shared with the WordPress sign-in plugin
@@ -164,6 +165,7 @@ def load_settings(
                            for t in ("contact", "pricing", "leadership", "services", "case_studies",
                                      "reputation", "news")
                            if e.get(f"RESEARCH_TTL_DAYS_{t.upper()}", "").strip()},
+        anthropic_lifetime_usd_cap=_float(e, "ANTHROPIC_LIFETIME_USD_CAP"),
         wp_webhook_secret=e.get("WP_WEBHOOK_SECRET", ""),
         wp_sso_secret=e.get("WP_SSO_SECRET", ""),
         sender_name=e.get("OUTREACH_SENDER_NAME", ""),

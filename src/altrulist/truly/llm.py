@@ -121,6 +121,15 @@ class UsageTracker:
         self.path = Path(path) if path else None
         self._clock = clock
         self.records: list[dict[str, object]] = []
+        # Spending history survives restarts: counters must never reset just because the process did.
+        if self.path and self.path.exists():
+            for line in self.path.read_text(encoding="utf-8").splitlines():
+                try:
+                    r = json.loads(line)
+                    if isinstance(r, dict) and "est_cost_usd" in r and "day" in r:
+                        self.records.append(r)
+                except ValueError:
+                    continue
 
     def _day(self) -> str:
         return time.strftime("%Y-%m-%d", time.gmtime(self._clock()))
@@ -135,6 +144,9 @@ class UsageTracker:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
+
+    def lifetime_usd(self) -> float:
+        return round(sum(float(r["est_cost_usd"]) for r in self.records), 6)  # type: ignore[arg-type]
 
     def today(self) -> dict[str, float]:
         d = self._day()
@@ -158,6 +170,9 @@ class BudgetGuard:
         if s.anthropic_daily_token_budget <= 0 and s.anthropic_daily_usd_budget <= 0:
             raise BudgetExceeded("No daily spending budget has been authorized.")
         used = self.tracker.today()
+        cap = s.anthropic_lifetime_usd_cap
+        if cap > 0 and self.tracker.lifetime_usd() + self.cost(est_input_tokens, max_output_tokens) > cap:
+            raise BudgetExceeded("The total authorized API spending limit has been reached.")
         if s.anthropic_daily_token_budget > 0:
             projected = used["input_tokens"] + used["output_tokens"] + est_input_tokens + max_output_tokens
             if projected > s.anthropic_daily_token_budget:
