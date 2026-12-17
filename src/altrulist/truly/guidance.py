@@ -65,6 +65,10 @@ def match_guidance(text: str) -> tuple[str, str] | None:
     return None
 
 
+def guidance_body(topic: str) -> str | None:
+    return next((b for _, t, b in _TOPICS if t == topic), None)
+
+
 def guidance_topics() -> list[str]:
     return [t for _, t, _ in _TOPICS]
 

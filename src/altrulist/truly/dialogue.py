@@ -15,8 +15,10 @@ from altrulist.directory.search import _STATES
 from . import compat, nlu, verification
 from . import followup as fup
 from . import rfp as rfpmod
+from . import router as airouter
 from .events import EventLog, band
 from .grounding import audit_reply, validate_intro
+from .guidance import GENERAL_NOTE, guidance_body, guidance_topics
 from .knowledge import KnowledgeBase
 from .llm import IntroContext, LLMBackend, MockLLM, template_intro
 from .matching import MatchWeights, RankResult, Recommendation, rank, score_candidate
@@ -131,6 +133,7 @@ class Truly(fup.FollowupMixin):
         self.events = events if events is not None else EventLog()
         self.weights = weights if weights is not None else MatchWeights()
         self.max_llm_calls = max_llm_calls_per_session
+        self.ai_routing = True  # model-chosen tools when a paid backend is configured (rules fall back)
         self.today = today
         self.extractor = nlu.RuleBasedExtractor(index)
         self.kb = KnowledgeBase.from_snapshot(index.snapshot)
@@ -214,6 +217,15 @@ class Truly(fup.FollowupMixin):
         res = nlu.classify(redacted, index=self.index, extractor=self.extractor,
                            shown=s.last_results, pending_options=s.pending_options,
                            has_memory=not s.needs.is_empty)
+        ai_reply = self._route_ai(s, res, redacted)
+        if ai_reply is not None:
+            self._track(s, ai_reply, res)
+            if had_pii:
+                ai_reply.text += ("\n\n(I removed contact details from your message; I don't need them "
+                                  "and don't store them.)")
+                ai_reply.notes += ("pii_redacted",)
+            ai_reply.needs = s.needs.summary()
+            return ai_reply
         fu = None
         if res.intent in _FOLLOWUP_OVERRIDES:
             fu = fup.detect(redacted, s, self.index, res.extracted)
@@ -238,6 +250,75 @@ class Truly(fup.FollowupMixin):
             reply.notes += ("pii_redacted",)
         reply.needs = s.needs.summary()
         return reply
+
+    # ---- AI tool selection (validated; rules remain the safety layer and the fallback) --------
+    _RULES_ONLY = {nlu.GREETING, nlu.THANKS, nlu.BYE, nlu.MANIPULATION, nlu.RESET, nlu.SHOW_MEMORY,
+                   nlu.ABOUT_TRULY}
+
+    def _route_ai(self, s: Session, res: nlu.IntentResult, text: str) -> Reply | None:
+        llm = self.llm
+        if not getattr(llm, "paid", False) or not hasattr(llm, "route") or not self.ai_routing:
+            return None
+        if res.intent in self._RULES_ONLY or fup.is_bulk_request(text) or s.llm_calls >= self.max_llm_calls:
+            return None
+        by_id = {x.id: x for x in self.index.snapshot.listings}
+        order = list(dict.fromkeys([*([s.focus_id] if s.focus_id else []), *s.last_results, *s.discussed]))
+        companies = [(i, by_id[i].name) for i in order if i in by_id][:6]
+        research_on, search_on = self.research_flags() if self.research is not None else (False, False)
+        ctx = airouter.build_context(
+            needs_text=str(s.needs.summary().get("text", "")), stage=s.stage, companies=companies,
+            topics=guidance_topics(), research_on=research_on and self.research is not None,
+            search_on=search_on, rfp_active=False)
+        try:
+            s.llm_calls += 1  # counted before the call so failures and retries never go uncounted
+            raw = llm.route(text, ctx)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - budget/network/safety failures all fall back to the rules
+            return None
+        d = airouter.parse(raw, companies=companies, topics=guidance_topics(), names=self._names,
+                            allowed_actions=ctx["actions"])  # type: ignore[arg-type]
+        if d is None:
+            return None  # invalid or unsafe decision: the rule-based router handles the message
+        reply = self._dispatch(s, d, res, text, companies)
+        if reply is not None:
+            reply.llm_used = True
+            reply.notes += (f"ai_route:{d.action}",)
+        return reply
+
+    def _dispatch(self, s: Session, d: airouter.Decision, res: nlu.IntentResult, text: str,
+                  companies: list[tuple[int, str]]) -> Reply | None:
+        a = d.action
+        if a == "answer_directly":
+            body = guidance_body(d.guidance_topic) if d.guidance_topic else d.answer
+            if not body:
+                return None
+            head = f"On {d.guidance_topic}: {body}" if d.guidance_topic else body
+            self.events.record("followup", kind="advice", outcome="answered")
+            return self._reply(s, "advice", [head, "", GENERAL_NOTE,
+                                             "Want help finding or contacting a provider?"], None, None)
+        if a == "clarify":
+            return self._plain(s, "clarify", d.question or "")
+        if a == "search_directory":
+            if res.intent in (nlu.FIND, nlu.REFINE):
+                return None  # the rule path is already a search; keep its extraction
+            ex = res.extracted or self.extractor.extract(text)
+            return self._h_find(s, nlu.IntentResult(nlu.FIND, extracted=ex), text)
+        if a == "rfp":
+            return self._rfp_flow(s, "create an rfp")
+        if a == "compare":
+            if len(d.ids) < 2:
+                return None
+            if fup.criterion_in(text):
+                return self._followup_reply(s, fup.FollowUp("compare_deep", d.ids, signal="ai"), text)
+            return self._h_compare(s, nlu.IntentResult(nlu.COMPARE, refs=d.ids), text)
+        kind = airouter.FOLLOWUP_KIND.get(a)
+        if kind is None:
+            return None
+        ids = d.ids or ([s.focus_id] if s.focus_id else [])
+        if len(ids) != 1:
+            return None  # one company at a time; unclear references go to the rule path
+        if kind == "research_company" and self.research is None:
+            return None
+        return self._followup_reply(s, fup.FollowUp(kind, ids, signal="ai"), text)
 
     def _rfp_flow(self, s: Session, text: str) -> Reply | None:
         """RFP builder: starts on request, then owns the conversation until finished or cancelled."""
