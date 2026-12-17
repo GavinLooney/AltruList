@@ -17,6 +17,16 @@ unverified opinion unless verified; no reviews is never a penalty; keep data con
 private registration/payment events never reach public chat; model spend counts input, output,
 retries and failed requests.
 
+## CURRENT STRATEGIC PRIORITIES (2026-12-17; override the workstream order below)
+Truly's public launch is POSTPONED (not cancelled) until traffic and revenue justify hosting and AI costs. Truly is in
+STANDBY: paid APIs, paid web search, live integrations and background processes are OFF by default; reactivation is documented
+in docs/TRULY_REACTIVATION.md. Immediate priorities: (1) vendor recruitment, (2) directory expansion, (3) nonprofit customer
+acquisition, (4) website traffic growth, (5) SEO improvement, (6) vendor membership conversion, (7) revenue generation,
+(8) low-cost vendor verification. Target additional recurring technology expense: $0; any recurring expense needs separate
+approval. Letitia is the next development priority, local and human-supervised first (docs/LETITIA_PLAN.md); sending email,
+contacting prospects, purchasing services or enabling paid APIs still requires explicit authorization. Retain: project
+marketplace, AI-powered RFP distribution, personalized accounts, mobile apps, annual AltruList Excellence Awards.
+
 ## Workstreams
 1. Subscriptions: add $5/month; keep $50/year with $60 crossed out, savings $10 (~17%). Stripe.
 2. Truly AI: concierge grounded ONLY in verified directory listings (Python + Anthropic API).

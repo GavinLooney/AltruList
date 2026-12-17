@@ -1,4 +1,14 @@
-# Roadmap (revised after Phase 3A planning)
+# Roadmap
+
+## CURRENT PRIORITIES (set 2026-12-17): grow the business at $0 recurring technology cost
+Truly's public launch is **postponed, not cancelled** (see docs/TRULY_REACTIVATION.md; Truly is in standby: paid features off).
+Immediate priorities, in order: 1) vendor recruitment, 2) directory expansion, 3) nonprofit customer acquisition,
+4) website traffic growth, 5) SEO improvement, 6) vendor membership conversion, 7) revenue generation, 8) low-cost vendor
+verification. Retained for later: project marketplace, AI-powered RFP distribution, personalized nonprofit accounts, mobile
+apps, annual AltruList Excellence Awards (FUTURE_FEATURES.md). Next development candidate: Letitia in local, human-supervised,
+zero-recurring-cost mode (docs/LETITIA_PLAN.md). Any recurring expense needs separate approval.
+
+## History (earlier phases)
 
 Each phase needs owner review before the next begins. No live-system change, deploy, payment,
 email, or paid API call happens without explicit authorization.
