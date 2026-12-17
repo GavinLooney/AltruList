@@ -65,6 +65,9 @@ STATIC_ROUTES = {
     "/truly-logo-a.svg": ("truly-logo-a.svg", "image/svg+xml"),
     "/truly-logo-b.svg": ("truly-logo-b.svg", "image/svg+xml"),
     "/truly-logo-c.svg": ("truly-logo-c.svg", "image/svg+xml"),
+    "/verify": ("verify.html", "text/html; charset=utf-8"),
+    "/verify.js": ("verify.js", "text/javascript; charset=utf-8"),
+    "/verify.css": ("verify.css", "text/css; charset=utf-8"),
     "/admin": ("admin.html", "text/html; charset=utf-8"),
     "/widget.js": ("widget.js", "text/javascript; charset=utf-8"),
     "/widget.css": ("widget.css", "text/css; charset=utf-8"),
@@ -160,6 +163,7 @@ class WebApp:
         self._admin_fails: dict[str, list[float]] = {}
         self.scheduler: Any = None
         self._sso_guard = sso.ReplayGuard(clock)
+        self.advantage = 0.0
         self.applications: VerificationApplications | None = None
         self.accounts: AccountStore | None = None  # set by the server when accounts are enabled
         self.research: Any = None  # ResearchStack (set by the server); None = directory-only Truly
@@ -307,17 +311,8 @@ class WebApp:
                         "later.", cors)
         if path.startswith("/api/account/"):
             return self._account_api(path, h, data)
-        if path == "/api/verification/apply":
-            if self.applications is None:
-                return _err(404, "disabled", "Verification applications aren't open yet.", cors)
-            known = {x.id for x in self.truly.index.snapshot.listings}
-            try:
-                a = self.applications.submit(data.get("listing_id"), data.get("email"), data.get("items"), known)
-            except ApplicationError as e:
-                return _err(400, "bad_application", str(e), cors)
-            return _json(200, {"received": True, "application_id": a.id,
-                               "message": "Thank you. A person at AltruList will review your evidence. "
-                                          "Verification is never automatic and cannot be purchased."}, cors)
+        if path.startswith("/api/verification/"):
+            return self._verification_public(path, data, cors)
         if path == "/api/session":
             if not self._sess_limit.allow(ip):
                 self.stats["rate_limited"] += 1
@@ -348,7 +343,7 @@ class WebApp:
                 reply = self.truly.handle(sid, msg)
             self.stats["chat"] += 1
             self._autosave_history(h, sid)
-            return _json(200, reply_payload(reply), cors)
+            return _json(200, self._decorate(reply_payload(reply)), cors)
         if path == "/api/rfp":  # download the customer's own draft (never sent anywhere)
             fmt = data.get("format") if data.get("format") in ("md", "html", "txt", "pdf", "docx") else "md"
             with self.lock:
@@ -409,6 +404,99 @@ class WebApp:
                 done = self.truly.end_session(sid)
             return _json(200, {"deleted": done}, cors)
         return _err(404, "not_found", "Not found.", cors)
+
+    def _listing(self, lid: object) -> Any:
+        return next((x for x in self.truly.index.snapshot.listings if x.id == lid), None)
+
+    def _page_text(self) -> Any:
+        """Evidence-page text for identity checks via the same safe fetcher as research (or None)."""
+        st = self.research
+        fetcher = getattr(getattr(st, "service", None), "fetcher", None)
+        if fetcher is None or not st.gate()[0]:
+            return None
+
+        def run(url: str) -> str | None:
+            return fetcher.fetch(url).text
+        return run
+
+    def _verification_public(self, path: str, data: dict[str, Any], cors: dict[str, str]) -> Response:
+        apps = self.applications
+        if apps is None:
+            return _err(404, "disabled", "Verification applications aren't open yet.", cors)
+        if path == "/api/verification/lookup":  # find your listing by name
+            q = str(data.get("q", "")).strip().lower()[:60]
+            hits = [x for x in self.truly.index.snapshot.listings if len(q) >= 3 and q in x.name.lower()][:8]
+            return _json(200, {"matches": [{"id": x.id, "name": x.name, "location": x.location} for x in hits]}, cors)
+        if path == "/api/verification/status":
+            return _json(200, apps.public(data.get("listing_id") if isinstance(data.get("listing_id"), int) else -1), cors)
+        if path == "/api/verification/apply":
+            known = {x.id for x in self.truly.index.snapshot.listings}
+            lst = self._listing(data.get("listing_id"))
+            try:
+                a = apps.submit(data.get("listing_id"), data.get("email"), data.get("items"), known,
+                                website=getattr(lst, "website", "") or "", name=getattr(lst, "name", "") or "",
+                                page_text=None)  # evidence pages are fetched only when a reviewer asks
+            except ApplicationError as e:
+                return _err(400, "bad_application", str(e), cors)
+            return _json(200, {"received": True, "application_id": a.id,
+                               "message": "Thank you. A person at AltruList will review your evidence. "
+                                          "Verification is never automatic and cannot be purchased."}, cors)
+        return _err(404, "not_found", "Not found.", cors)
+
+    def _verification_admin(self, data: dict[str, Any]) -> Response:
+        apps = self.applications
+        if apps is None:
+            return _err(400, "unavailable", "Verification applications aren't configured.")
+        op, reviewer = str(data.get("op", "list")), str(data.get("reviewer", "")).strip()[:60]
+        aid = str(data.get("id", ""))
+        try:
+            if op == "list":
+                def view(a: Any) -> dict[str, Any]:
+                    d = asdict(a)
+                    d["name"] = getattr(self._listing(a.listing_id), "name", "(removed listing)")
+                    d["effective_status"] = apps.effective_status(a)
+                    return d
+                return _json(200, {"pending": [view(a) for a in apps.pending()],
+                                   "current": [view(a) for a in apps.items if apps.effective_status(a) == "approved"],
+                                   "recent": [view(a) for a in apps.items if a.status in ("rejected", "revoked", "superseded")][-20:],
+                                   "expiring": [a.id for a in apps.expiring()], "summary": apps.summary(),
+                                   "advantage": self.truly.verified_advantage})
+            if op == "advantage":
+                from altrulist.truly.verification import clamp_advantage
+                v = data.get("value")
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    return _err(400, "bad_value", "Advantage must be a number between 0 and 0.10.")
+                self.advantage = clamp_advantage(v)
+                self.truly.verified_advantage = self.advantage
+                return _json(200, {"advantage": self.advantage})
+            if op == "approve":
+                ok = apps.approve(aid, reviewer, evidence_checked=data.get("evidence_checked") is True,
+                                  identity_note=str(data.get("identity_note", "")))
+            elif op == "reject":
+                ok = apps.reject(aid, reviewer, str(data.get("note", "")))
+            elif op == "revoke":
+                ok = apps.revoke(int(data.get("listing_id", -1)), reviewer, str(data.get("reason", "")))
+            elif op == "recheck":
+                a = next((x for x in apps.items if x.id == aid), None)
+                lst = self._listing(a.listing_id) if a else None
+                ok = bool(a and lst and apps.recheck_identity(aid, lst.website or "", lst.name, self._page_text()))
+            else:
+                return _err(400, "bad_request", "Unknown operation.")
+        except (ApplicationError, ValueError) as e:
+            return _err(400, "bad_request", str(e))
+        return _json(200 if ok else 404, {"ok": ok})
+
+    def _decorate(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Add public verification indicators to result cards (live, so expiry/revocation apply at once)."""
+        badges = self.truly.badges
+        for c in payload.get("cards", []) or []:
+            b = badges.get(c.get("id"))
+            if b:
+                pub = self.applications.public(c["id"]) if self.applications else {}
+                c["verified"] = {"label": b.label, "until": pub.get("until", ""),
+                                 "items": [{"field": i.field.replace("_", " "), "value": i.value, "source_url": i.source_url}
+                                           for i in b.items][:6]}
+        return payload
 
     def _labels(self, data: dict[str, Any]) -> dict[str, Any]:
         """Public directory names/links for ids stored in a saved item (resolved fresh each time)."""
@@ -552,6 +640,7 @@ class WebApp:
         """Swap in an engine over fresh data (sessions and anonymous events are kept)."""
         if self.engine_factory is not None:
             self.truly = self.engine_factory(snapshot)
+            self.truly.verified_advantage = self.advantage
 
     def _webhook(self, h: dict[str, str], body: bytes) -> Response:
         """Signed change notification from WordPress. Secret and processor must be configured."""
@@ -608,6 +697,8 @@ class WebApp:
             return _json(200, {"done": True, "result": result})
         if path == "/api/admin/research":
             return self._research_admin(data)
+        if path == "/api/admin/verification":
+            return self._verification_admin(data)
         if path == "/api/admin/emergency":  # stop answering and disable any paid backend
             self.paused = True
             if self.research is not None:
@@ -651,20 +742,6 @@ class WebApp:
             if not reviewer or not isinstance(pid, int):
                 return _err(400, "bad_request", "A proposal id and a named reviewer are required.")
             ok = st.proposals.approve(pid, reviewer) if op == "approve" else st.proposals.reject(pid, reviewer)
-            return _json(200 if ok else 404, {"ok": ok})
-        if op in ("applications", "app_approve", "app_reject"):
-            apps = self.applications
-            if apps is None:
-                return _err(400, "unavailable", "Verification applications aren't configured.")
-            if op == "applications":
-                return _json(200, {"pending": [asdict(a) for a in apps.pending()][:50],
-                                   "summary": apps.summary()})
-            reviewer, aid = str(data.get("reviewer", "")).strip()[:60], str(data.get("id", ""))
-            try:
-                ok = (apps.approve(aid, reviewer) if op == "app_approve"
-                      else apps.reject(aid, reviewer, str(data.get("note", ""))))
-            except ApplicationError as e:
-                return _err(400, "bad_request", str(e))
             return _json(200 if ok else 404, {"ok": ok})
         if op == "proposals":
             return _json(200, {"pending": [i.to_dict() for i in st.proposals.pending()][:50],

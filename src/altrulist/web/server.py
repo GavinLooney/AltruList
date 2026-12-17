@@ -39,6 +39,7 @@ from altrulist.truly.applications import VerificationApplications
 from altrulist.truly.events import DEFAULT_EVENT_LOG
 from altrulist.truly.llm import DEFAULT_USAGE_LOG, UsageTracker
 from altrulist.truly.session import SessionStore
+from altrulist.truly.verification import badges_from_queue
 from altrulist.wordpress import GeoDirClient
 
 from .app import WebApp, WebConfig
@@ -126,7 +127,14 @@ def build_app(*, cache_path: Path | None, live: bool, branding_file: str | None,
         except Exception as e:  # noqa: BLE001 - SafetyError/BudgetExceeded/ImportError: stay on the mock
             ai_note = f"MOCK AI (real AI requested but unavailable: {type(e).__name__})"
 
+    apps = VerificationApplications(Path("data/local/verification_applications.json"), AuditLog())
+
     def make_truly(snap) -> Truly:
+        t = _make_truly(snap)
+        t.badge_sources = [lambda: badges_from_queue(stack.proposals), apps.badges]
+        return t
+
+    def _make_truly(snap) -> Truly:
         return Truly(DirectoryIndex(snap), llm, store=store, events=events,
                      max_llm_calls_per_session=settings.truly_max_llm_calls_per_session, clock=time.time,
                      research=stack.service, external_leads=stack.leads, research_gate=stack.gate)
@@ -214,8 +222,7 @@ def build_app(*, cache_path: Path | None, live: bool, branding_file: str | None,
         app.config.demo_notice = demo
     app.research = stack
     app.ai_note = ai_note
-    if stack is not None and getattr(stack, "proposals", None) is not None:
-        app.applications = VerificationApplications(Path("data/local/verification_applications.json"), stack.proposals)
+    app.applications = apps
     if os.environ.get("ALTRULIST_ACCOUNTS", "").strip().lower() in ("1", "true", "yes"):
         app.accounts = AccountStore("data/local/accounts.json", os.environ.get("ACCOUNT_TOKEN_SECRET", ""))
         app.config.dev_accounts = os.environ.get("ALTRULIST_DEV_ACCOUNTS", "").strip().lower() in ("1", "true", "yes")

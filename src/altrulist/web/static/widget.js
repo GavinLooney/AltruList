@@ -145,6 +145,17 @@
       if (c.services_more) chips.appendChild(el("span", "chip more", "+" + c.services_more + " more"));
       card.appendChild(chips);
     }
+    if (c.verified) {
+      var vd = el("details", "verified");
+      vd.appendChild(el("summary", null, "✔ " + c.verified.label + (c.verified.until ? " · valid until " + c.verified.until : "")));
+      var vl = el("ul", "list");
+      (c.verified.items || []).forEach(function (it) {
+        var li = el("li", null, it.field + ": " + it.value + " "); var a = link("evidence", it.source_url); if (a) li.appendChild(a); vl.appendChild(li);
+      });
+      vd.appendChild(vl);
+      vd.appendChild(el("div", "extra", "AltruList staff checked the linked evidence. This is not an endorsement or a guarantee."));
+      card.appendChild(vd);
+    }
     var where = [c.location, c.serves ? "Serves: " + c.serves : ""].filter(Boolean).join(" · ");
     if (where) card.appendChild(el("div", "where", where));
     if (c.reasons && c.reasons.length) {
@@ -328,9 +339,12 @@
 
   function renderReply(r) {
     addBubble("bot", function (b) {
-      if (r.text) { var p = el("div", "text"); richText(p, r.text); b.appendChild(p); }
-      if (r.cards && r.cards.length) { var cs = el("div", "cards"); r.cards.forEach(function (c) { cs.appendChild(renderCard(c)); }); b.appendChild(cs); }
       if (r.compat) b.appendChild(renderCompat(r.compat));
+      if (r.text && r.compat) {  // the visual assessment replaces the long text; keep it available with its sources
+        var dt = el("details", "body"); dt.appendChild(el("summary", null, "Text version and source links"));
+        var pt = el("div", "text mono"); richText(pt, r.text); dt.appendChild(pt); b.appendChild(dt);
+      } else if (r.text) { var p = el("div", "text"); richText(p, r.text); b.appendChild(p); }
+      if (r.cards && r.cards.length) { var cs = el("div", "cards"); r.cards.forEach(function (c) { cs.appendChild(renderCard(c)); }); b.appendChild(cs); }
       if (r.compare) b.appendChild(renderCompare(r.compare));
       if (state.acct && (r.compare || r.compat || r.kind === "research" || r.kind === "credibility")) {
         var sa = el("div", "actions");

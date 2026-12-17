@@ -99,7 +99,46 @@
     card("Agents", kv([["Truly", (ag.truly || {}).status + " (" + (ag.truly || {}).backend + ")"], ["Letitia", (ag.letitia || {}).status], ["Letitia outbound", (ag.letitia || {}).outbound_messaging], ["Sync scheduler", (ag.sync_scheduler || {}).status]]));
     card("Safety", kv([["Safety events", d.safety_events], ["Emergency shutdown (config)", d.emergency_shutdown ? "ON" : "off", d.emergency_shutdown ? "bad" : "ok"], ["Environment", d.environment]]));
   }
-  function load() { call("/api/admin/summary").then(function (r) { if (r.status !== 200) { msg.textContent = (r.body && r.body.message) || "Not authorized."; return; } msg.textContent = ""; render(r.body); }); }
+  function reviewerName() { return (window.prompt("Your name (recorded in the audit history):") || "").trim(); }
+  function verification() {
+    call("/api/admin/verification", { op: "list" }).then(function (r) {
+      if (r.status !== 200) return;
+      var d = r.body, c = el("section", "card wide"); c.appendChild(el("h2", null, "Provider verification (human approval required)"));
+      c.appendChild(kv([["Pending", d.pending.length], ["Currently verified", d.current.length], ["Expiring within 60 days", d.expiring.length],
+                        ["Recommendation advantage (0-0.10, default 0)", d.advantage]]));
+      var adv = el("button", null, "Set advantage"); adv.type = "button";
+      adv.addEventListener("click", function () { var v = parseFloat(window.prompt("Advantage for verified providers among already-qualified ones (0 to 0.10):", String(d.advantage))); if (!isNaN(v)) call("/api/admin/verification", { op: "advantage", value: v }).then(load); });
+      c.appendChild(adv);
+      function row(a, actions) {
+        var b = el("div", "vrow"); b.appendChild(el("h3", null, a.name + " (listing " + a.listing_id + ") · " + a.effective_status + (a.expires_on ? " · until " + a.expires_on : "")));
+        a.items.forEach(function (i) { var p = el("p", null, i.field + ": " + i.value + " - "); var l = el("a", null, i.evidence_url); l.href = /^https?:/.test(i.evidence_url) ? i.evidence_url : "#"; l.target = "_blank"; l.rel = "noopener noreferrer"; p.appendChild(l); b.appendChild(p); });
+        (a.identity || []).forEach(function (s) { b.appendChild(el("p", s.result === "pass" ? "ok" : (s.result === "mismatch" ? "bad" : null), "Identity check · " + s.check + ": " + s.result + ". " + s.note)); });
+        b.appendChild(el("p", "muted", "History: " + a.history.map(function (h) { return h.date + " " + h.actor + " " + h.action; }).join(" → ")));
+        actions(b, a); return b;
+      }
+      d.pending.forEach(function (a) { c.appendChild(row(a, function (b) {
+        var ok = el("button", null, "Approve"); ok.type = "button";
+        ok.addEventListener("click", function () {
+          var who = reviewerName(); if (!who) return;
+          if (!window.confirm("Confirm you opened EVERY evidence link and the evidence belongs to this business.")) return;
+          var note = (a.identity || []).some(function (s) { return s.result === "mismatch" || s.result === "warn"; }) ? window.prompt("Identity checks raised flags. How did you confirm the evidence belongs to this business?") || "" : "";
+          call("/api/admin/verification", { op: "approve", id: a.id, reviewer: who, evidence_checked: true, identity_note: note }).then(function (x) { msg.textContent = x.status === 200 ? "Approved." : (x.body.message || "Failed."); load(); });
+        });
+        var no = el("button", null, "Reject"); no.type = "button";
+        no.addEventListener("click", function () { var who = reviewerName(); if (!who) return; call("/api/admin/verification", { op: "reject", id: a.id, reviewer: who, note: window.prompt("Reason (shown only to staff):") || "" }).then(load); });
+        var re = el("button", null, "Re-run identity check"); re.type = "button";
+        re.addEventListener("click", function () { call("/api/admin/verification", { op: "recheck", id: a.id }).then(function (x) { msg.textContent = x.status === 200 ? "Identity check refreshed." : "Couldn't re-run it."; load(); }); });
+        b.append(ok, no, re);
+      })); });
+      d.current.forEach(function (a) { c.appendChild(row(a, function (b) {
+        var rv = el("button", "danger", "Revoke badge"); rv.type = "button";
+        rv.addEventListener("click", function () { var who = reviewerName(); if (!who) return; var why = window.prompt("Reason for revoking (recorded):") || ""; call("/api/admin/verification", { op: "revoke", listing_id: a.listing_id, reviewer: who, reason: why }).then(function (x) { msg.textContent = x.status === 200 ? "Badge revoked." : (x.body.message || "Failed."); load(); }); });
+        b.appendChild(rv);
+      })); });
+      grid.appendChild(c);
+    });
+  }
+  function load() { call("/api/admin/summary").then(function (r) { if (r.status !== 200) { msg.textContent = (r.body && r.body.message) || "Not authorized."; return; } msg.textContent = ""; render(r.body); verification(); }); }
   document.getElementById("reload").addEventListener("click", load);
   document.getElementById("pause").addEventListener("click", function () {
     var paused = this.textContent.indexOf("Resume") === 0;

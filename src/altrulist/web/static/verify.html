@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apply for AltruList evidence review | Truly</title>
+<link rel="icon" href="/truly-logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/verify.css">
+</head>
+<body>
+<main>
+  <h1>Apply for an AltruList evidence review</h1>
+  <p>Service providers can ask AltruList to review evidence of their credentials, nonprofit experience, specialties and
+  service area. A person at AltruList checks each link. Approved items earn an <b>“Evidence reviewed by AltruList”</b> mark
+  that is valid for one year and can be renewed. It cannot be purchased, and it never replaces a customer's own due diligence.</p>
+  <form id="f" novalidate>
+    <label>Your listing<input id="q" type="text" placeholder="Start typing your company name" autocomplete="off" maxlength="60"></label>
+    <ul id="matches" class="matches" aria-live="polite"></ul>
+    <p id="chosen" class="note"></p>
+    <label>Your work email (use your company domain; never shown publicly)<input id="email" type="email" maxlength="120" autocomplete="email"></label>
+    <fieldset><legend>Evidence (1–5 items)</legend><div id="items"></div>
+      <button id="add" type="button">+ Add another item</button></fieldset>
+    <button id="go" type="submit" class="primary">Submit for review</button>
+    <p id="msg" role="status" class="note"></p>
+  </form>
+  <p class="note">We check that the evidence belongs to your business: for example that your email matches your listing's
+  website and that your company name appears on the evidence page. We never share your email.</p>
+</main>
+<script src="/verify.js"></script>
+</body>
+</html>

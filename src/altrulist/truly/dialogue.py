@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import re
@@ -121,7 +122,9 @@ class Truly(fup.FollowupMixin):
         # Optional ResearchService (altrulist.research). None = Truly answers from the directory only.
         self.research = research
         self.compat_config = compat.CompatConfig()
-        self.badges: dict[int, verification.Badge] = {}  # earned only through human-approved evidence
+        self._static_badges: dict[int, verification.Badge] = {}
+        # live badge sources (approved, unexpired, unrevoked evidence only); evaluated on every use
+        self.badge_sources: list[Callable[[], dict[int, verification.Badge]]] = []
         self.verified_advantage = 0.0  # configurable, capped, off by default
         self.research_enabled, self.research_search_enabled = research_enabled, research_search_enabled
         self.research_gate = research_gate
@@ -153,6 +156,19 @@ class Truly(fup.FollowupMixin):
         return self.research_enabled, self.research_search_enabled
 
     # ---- public API -----------------------------------------------------------------
+    @property
+    def badges(self) -> dict[int, verification.Badge]:
+        """Verified badges earned only through human-approved evidence; never from payment."""
+        out = dict(self._static_badges)
+        for src in self.badge_sources:
+            with contextlib.suppress(Exception):  # a failing source must never break chat
+                out.update(src())
+        return out
+
+    @badges.setter
+    def badges(self, value: dict[int, verification.Badge]) -> None:
+        self._static_badges = dict(value)
+
     def start_session(self) -> str:
         return self.store.create().id
 
