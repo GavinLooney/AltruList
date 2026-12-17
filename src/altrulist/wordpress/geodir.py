@@ -74,7 +74,7 @@ def urllib_transport(url: str, timeout: float) -> HttpResponse:
     req = urllib.request.Request(
         url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - scheme checked above
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             body = r.read(MAX_RESPONSE_BYTES + 1)
             return HttpResponse(r.status, {k.lower(): v for k, v in r.headers.items()}, body)
     except urllib.error.HTTPError as e:
