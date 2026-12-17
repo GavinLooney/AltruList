@@ -79,7 +79,7 @@ def urllib_page_fetch(url: str, headers: dict[str, str]) -> PageResult:  # pragm
     req = urllib.request.Request(url, headers={"User-Agent": "AltruListTruly/0.1 (page change check)",
                                                **headers})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=15) as r:  # nosec B310 - http(s) only (checked above)
             return PageResult(r.status, r.read(MAX_PAGE_BYTES + 1), r.headers.get("ETag", ""),
                               r.headers.get("Last-Modified", ""))
     except urllib.error.HTTPError as e:
