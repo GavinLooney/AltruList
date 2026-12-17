@@ -5,7 +5,7 @@ communicated externally until the business approvals in §9 are given. Letitia s
 message is drafted for Chris Looney to review and send from his own business account.
 
 ## 1. Proposed offer
-- 6 months (proposed 183 days, from approved-listing date) of complimentary vendor membership.
+- Six calendar months (from the approved-listing date; Aug 31 + 6 months = Feb 28/29) of complimentary vendor membership.
 - No initial fee; **no credit card at registration** (the plugin/gateway must not require one).
 - All vendor benefits available to paying members during the trial.
 - After the trial: **$5/month or $50/year** (proposed; see conflict below).
@@ -54,7 +54,7 @@ whether renewals are real Stripe Subscriptions; existing Stripe products/prices/
 monthly plan exists; custom-route signature verification (SF-4); listing `email` exposure (SF-1).
 
 Options for the trial (evaluate in staging):
-- **A. GeoDirectory package "Founding Member" ($0, 183-day expiry, no gateway).** Cleanest if Pricing
+- **A. GeoDirectory package "Founding Member" ($0, 6-calendar-month expiry, no gateway).** Cleanest if Pricing
   Manager is installed: native expiry, native "expiring" notices, separate from existing package 1 so
   paying members are untouched. Preferred.
 - **B. Woo $0 product + coupon** (100% off): works with existing gateway but may demand card capture and

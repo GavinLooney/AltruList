@@ -45,7 +45,7 @@ EXITS = {Stage.LAPSED, Stage.DECLINED, Stage.UNSUBSCRIBED}
 _RANK = {s: i for i, s in enumerate(FLOW)}
 VENDOR_ONLY = {Stage.LISTING_COMPLETED, Stage.ACTIVE_FOUNDING_MEMBER, Stage.TRIAL_EXPIRING,
                Stage.CONVERTED}
-TRIAL_DAYS = 183  # six months, proposed
+TRIAL_MONTHS = 6  # six calendar months (approved for planning)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS prospects(
  id INTEGER PRIMARY KEY, ptype TEXT NOT NULL, organization TEXT NOT NULL, website TEXT DEFAULT '',
@@ -82,6 +82,15 @@ def norm_name(name: str) -> str:
 def dedupe_key(ptype: str, organization: str, website: str = "", state: str = "") -> str:
     d = norm_domain(website)
     return f"{ptype}:d:{d}" if d else f"{ptype}:n:{norm_name(organization)}:{state.strip().lower()}"
+
+
+def add_months(day: str, months: int) -> str:
+    """Calendar-month arithmetic; clamps to month end (Aug 31 + 6 months = Feb 28/29)."""
+    import calendar
+    y, m, d = (int(x) for x in day.split("-"))
+    m0 = m - 1 + months
+    y, m = y + m0 // 12, m0 % 12 + 1
+    return f"{y:04d}-{m:02d}-{min(d, calendar.monthrange(y, m)[1]):02d}"
 
 
 def _day(ts: float) -> str:
@@ -140,8 +149,11 @@ class ProspectDB:
         return self._row(r)
 
     def all(self, ptype: str | None = None) -> list[P]:
-        q = "SELECT * FROM prospects" + (" WHERE ptype=?" if ptype else "") + " ORDER BY id"
-        return [self._row(r) for r in self.db.execute(q, (ptype,) if ptype else ())]
+        if ptype:
+            rows = self.db.execute("SELECT * FROM prospects WHERE ptype=? ORDER BY id", (ptype,))
+        else:
+            rows = self.db.execute("SELECT * FROM prospects ORDER BY id")
+        return [self._row(r) for r in rows]
 
     def _log(self, pid: int, a: str, b: str, note: str = "") -> None:
         self.db.execute("INSERT INTO events(prospect_id,ts,from_stage,to_stage,note) VALUES(?,?,?,?,?)",
@@ -238,7 +250,7 @@ class ProspectDB:
             if p.existing_listing and p.plan == "paid":
                 raise FunnelError("Existing paying member: not eligible for the founding trial.")
             start = trial_start or _day(time.time())
-            end = _day(time.mktime(time.strptime(start, "%Y-%m-%d")) + TRIAL_DAYS * 86400)
+            end = add_months(start, TRIAL_MONTHS)
             self.db.execute("UPDATE prospects SET trial_start=?,trial_end=? WHERE id=?",
                             (start, end, pid))
         if to is Stage.CONVERTED and plan not in ("monthly", "annual"):

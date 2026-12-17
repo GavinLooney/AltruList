@@ -87,14 +87,14 @@ def full_member(db, name, site, plan=""):
 
 def test_trial_dates_and_conversion_revenue(db):
     m = full_member(db, "A", "https://a.org")
-    assert m.trial_end == "2027-07-03"  # 183 days
+    assert m.trial_end == "2027-07-01"  # six calendar months
     m2 = full_member(db, "B", "https://b.org")
     with pytest.raises(FunnelError):
         db.advance(m2.id, Stage.CONVERTED)
     db.advance(m2.id, Stage.CONVERTED, plan="annual")
     rep = reports.funnel_report(db, today="2027-06-01")
     assert rep["active_founding_members"] == 1
-    assert rep["trial_expirations"][0]["days_left"] == 32
+    assert rep["trial_expirations"][0]["days_left"] == 30
     assert rep["recurring_revenue_monthly"]["actual"] == round(50 / 12, 2)
     assert rep["paid_conversions"]["assumption_is_unverified"]
     pm = rep["primary_metrics"]
@@ -162,3 +162,10 @@ def test_cli_roundtrip(tmp_path, capsys):
     assert "duplicate" in capsys.readouterr().out
     assert main(["--db", db, "move", "1", "approved", "--by", "Chris"]) == 1
     assert main(["--db", db, "report"]) == 0
+
+
+def test_add_months_clamps():
+    from altrulist.letitia.funnel import add_months
+    assert add_months("2027-08-31", 6) == "2028-02-29"
+    assert add_months("2026-08-31", 6) == "2027-02-28"
+    assert add_months("2026-12-15", 6) == "2027-06-15"

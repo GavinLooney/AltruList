@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections import Counter
 
-from altrulist.letitia.funnel import _RANK, FLOW, TRIAL_DAYS, ProspectDB, Stage
+from altrulist.letitia.funnel import _RANK, FLOW, TRIAL_MONTHS, ProspectDB, Stage
 
 MILESTONES = (100, 250, 500, 1000, 2500)
 PRICE_MONTHLY = 5.0   # proposed; pending owner confirmation (public site currently says $49/yr)
@@ -65,7 +65,7 @@ def funnel_report(db: ProspectDB, *, today: str | None = None,
                              "assumed_rate": conversion_assumption, "assumption_is_unverified": True},
         "recurring_revenue_monthly": {"actual": round(actual, 2), "projected_potential": round(potential, 2)},
         "registrations_by_source": dict(sources),
-        "trial_days": TRIAL_DAYS,
+        "trial_months": TRIAL_MONTHS,
     }
 
 
