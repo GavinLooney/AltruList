@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .models import DEFAULT_TTL_DAYS, Conflict, Evidence, PublicContact, ResearchFact
 
-SCHEMA = 3  # bump when extraction rules change: older cached facts are discarded and re-researched
+SCHEMA = 4  # bump when extraction rules change: older cached facts are discarded and re-researched
 
 
 @dataclass

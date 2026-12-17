@@ -66,7 +66,7 @@ _PRICE = re.compile(
     r"\b(?:our|their) pricing\b|\bpricing (?:is|are|starts|varies|information|details|depends)\b", re.IGNORECASE)
 _CRED = re.compile(r"\b(CFRE|ACFRE|CPA|J\.?D\.?|MBA|PhD|Ph\.D|certified fund ?raising executive|"
                    r"certified (?:public accountant|nonprofit|grant)|AFP|Association of Fundraising "
-                   r"Professionals|Giving USA|member of|accredited|board[- ]certified|"
+                   r"Professionals|Giving USA|member of (?:the )?(?:Association|AFP|National|Society|Council|Chamber|Institute|American)|accredited|board[- ]certified|"
                    r"fellow of|licensed)\b", re.IGNORECASE)
 _CASE = re.compile(r"\b(?:raised|secured|helped (?:raise|secure)|campaign(?:s)? (?:of|totaling|goal)|"
                    r"capital campaign|case study)\b.{0,80}\$\s?\d|\$\s?\d[\d.,]*\s?(?:million|billion|M|B)\b.{0,60}"
