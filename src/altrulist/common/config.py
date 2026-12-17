@@ -51,6 +51,7 @@ class Settings:
     truly_max_llm_calls_per_session: int = 10
     anthropic_max_attempts: int = 2  # per request, including the first try (hard cap 3)
     wp_webhook_secret: str = field(default="", repr=False)  # HMAC secret for change notifications
+    wp_sso_secret: str = field(default="", repr=False)  # HS256 secret shared with the WordPress sign-in plugin
     truly_branding_file: str = ""  # optional JSON file customizing the chat widget
     # --- live web research (everything off / zero by default) ---
     research_enabled: bool = False  # official-site fetching (free HTTP, still needs live integrations)
@@ -164,6 +165,7 @@ def load_settings(
                                      "reputation", "news")
                            if e.get(f"RESEARCH_TTL_DAYS_{t.upper()}", "").strip()},
         wp_webhook_secret=e.get("WP_WEBHOOK_SECRET", ""),
+        wp_sso_secret=e.get("WP_SSO_SECRET", ""),
         sender_name=e.get("OUTREACH_SENDER_NAME", ""),
         sender_email=e.get("OUTREACH_SENDER_EMAIL", ""),
         sender_signature=e.get("OUTREACH_SENDER_SIGNATURE", ""),

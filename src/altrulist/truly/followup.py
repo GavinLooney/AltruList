@@ -651,8 +651,11 @@ class FollowupMixin:
         lines.extend(self._status_note(res))
         lines.append("")
         lines.append("Source links: " + " | ".join(u for _, u, _ in self._sources(res, lst)[:4]))
-        return self._reply(s, "compat", lines, lst, res, quick=("Who should I contact?",
-                           "Compare it with another company", "What questions should I ask them?"))
+        r = self._reply(s, "compat", lines, lst, res, quick=("Who should I contact?",
+                        "Compare it with another company", "What questions should I ask them?"))
+        badge = getattr(self, "badges", {}).get(lst.id)
+        r.compat = c.payload(badge.label if badge else "")
+        return r
 
     def external_block(self, s: Session) -> list[str]:
         """Lines describing providers found OUTSIDE the directory (clearly labelled), or notes."""

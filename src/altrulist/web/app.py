@@ -11,6 +11,8 @@ Security model (see docs/WEB.md):
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
 import json
 import secrets
@@ -22,7 +24,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from altrulist.accounts import KINDS, AccountError, AccountStore
+from altrulist.accounts import KINDS, AccountError, AccountStore, sso
 from altrulist.admin import truly_dashboard
 from altrulist.common import Settings
 from altrulist.directory.changes import parse_webhook
@@ -91,6 +93,7 @@ class WebConfig:
     trust_proxy: bool = False  # take client IP / scheme from X-Forwarded-* (only behind your own proxy)
     admin_max_failures: int = 5
     admin_lockout_s: float = 900.0
+    signin_url: str = ""  # the existing WordPress login page (shown to signed-out visitors)
     dev_accounts: bool = False  # local-only sign-in by email (never in production)
     max_body_bytes: int = 8 * 1024
     ip_requests_per_min: int = 90
@@ -156,6 +159,7 @@ class WebApp:
         self._https = False
         self._admin_fails: dict[str, list[float]] = {}
         self.scheduler: Any = None
+        self._sso_guard = sso.ReplayGuard(clock)
         self.applications: VerificationApplications | None = None
         self.accounts: AccountStore | None = None  # set by the server when accounts are enabled
         self.research: Any = None  # ResearchStack (set by the server); None = directory-only Truly
@@ -268,8 +272,8 @@ class WebApp:
     def _api(self, method: str, path: str, h: dict[str, str], body: bytes, ip: str) -> Response:
         is_admin = path.startswith("/api/admin/")
         ok, cors_origin = self._origin_ok(h)
-        if (is_admin or path.startswith("/api/account/")) and cors_origin:
-            ok = False  # admin and account APIs are same-origin only, never CORS-enabled
+        if is_admin and cors_origin:
+            ok = False  # admin is same-origin only, never CORS-enabled (account APIs use bearer tokens, not cookies)
         if not ok:
             self.stats["bad_origin"] += 1
             return _err(403, "bad_origin", "This site isn't allowed to use Truly.")
@@ -278,7 +282,7 @@ class WebApp:
         if method == "OPTIONS":
             return Response(204, {**SECURITY_HEADERS, **cors,
                                   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-                                  "Access-Control-Allow-Headers": "Content-Type",
+                                  "Access-Control-Allow-Headers": "Content-Type, Authorization",
                                   "Access-Control-Max-Age": "600"}, b"")
         if not self._req_limit.allow(ip):
             self.stats["rate_limited"] += 1
@@ -343,15 +347,49 @@ class WebApp:
             with self.lock:
                 reply = self.truly.handle(sid, msg)
             self.stats["chat"] += 1
+            self._autosave_history(h, sid)
             return _json(200, reply_payload(reply), cors)
         if path == "/api/rfp":  # download the customer's own draft (never sent anywhere)
-            fmt = data.get("format") if data.get("format") in ("md", "html", "txt") else "md"
+            fmt = data.get("format") if data.get("format") in ("md", "html", "txt", "pdf", "docx") else "md"
             with self.lock:
                 s = self.truly.store.get(sid)
-                doc = rfpmod.render(s.rfp, fmt) if s is not None and s.rfp is not None else ""
+                r = s.rfp if s is not None else None
+                if r is None:
+                    doc: str | bytes = ""
+                elif fmt in ("pdf", "docx"):
+                    doc = rfpmod.render_binary(r, fmt)
+                else:
+                    doc = rfpmod.render(r, fmt)
             if not doc:
                 return _err(404, "no_rfp", "There is no RFP draft in this conversation yet.", cors)
+            if isinstance(doc, bytes):
+                return _json(200, {"filename": f"AltruList-RFP.{fmt}", "format": fmt, "encoding": "base64",
+                                   "content": base64.b64encode(doc).decode()}, cors)
             return _json(200, {"filename": f"AltruList-RFP.{fmt}", "format": fmt, "content": doc}, cors)
+        if path == "/api/rfp/get":  # editable preview
+            with self.lock:
+                s = self.truly.store.get(sid)
+                r = s.rfp if s is not None else None
+                if r is None:
+                    return _err(404, "no_rfp", "There is no RFP draft in this conversation yet.", cors)
+                return _json(200, {"title": r.title, "fields": dict(r.fields),
+                                   "steps": [{"key": k, "label": lbl} for k, lbl, _ in rfpmod.STEPS]}, cors)
+        if path == "/api/rfp/update":  # edit fields directly from the preview form
+            fields = data.get("fields")
+            if not isinstance(fields, dict) or not all(
+                    k in rfpmod.KEYS and isinstance(v, str) for k, v in fields.items()):
+                return _err(400, "bad_fields", "Invalid RFP fields.", cors)
+            with self.lock:
+                s = self.truly.store.get(sid)
+                if s is None or s.rfp is None:
+                    return _err(404, "no_rfp", "There is no RFP draft in this conversation yet.", cors)
+                for k, v in fields.items():
+                    if v.strip():
+                        s.rfp.fields[k] = v.strip()[:1500]
+                        s.rfp.skipped.discard(k)
+                    else:
+                        s.rfp.fields.pop(k, None)
+            return _json(200, {"updated": True}, cors)
         if path == "/api/feedback":
             lid, helpful = data.get("listing_id"), data.get("helpful")
             if not (isinstance(lid, int) and not isinstance(lid, bool)
@@ -372,6 +410,30 @@ class WebApp:
             return _json(200, {"deleted": done}, cors)
         return _err(404, "not_found", "Not found.", cors)
 
+    def _labels(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Public directory names/links for ids stored in a saved item (resolved fresh each time)."""
+        by_id = {x.id: x for x in self.truly.index.snapshot.listings}
+        ids: list[int] = []
+        for k in ("listing_id", "listing_ids", "focus_id", "discussed", "shown"):
+            v = data.get(k)
+            ids += [v] if isinstance(v, int) else (v if isinstance(v, list) else [])
+        seen = [i for i in dict.fromkeys(ids) if isinstance(i, int) and i in by_id][:8]
+        return {"providers": [{"id": i, "name": by_id[i].name, "url": by_id[i].url} for i in seen],
+                "removed": any(isinstance(i, int) and i not in by_id for i in ids)}
+
+    def _autosave_history(self, h: dict[str, str], sid: str) -> None:
+        """Save the conversation snapshot to the signed-in customer's history, only if they opted in."""
+        store, auth = self.accounts, h.get("authorization", "")
+        if store is None or not auth.lower().startswith("bearer "):
+            return
+        aid = store.verify_token(auth[7:].strip())
+        if aid is None or not store.get_profile(aid)["prefs"].get("save_history"):
+            return
+        with self.lock:
+            state = self.truly.export_state(sid)
+        if state:
+            store.upsert_conversation(aid, hashlib.sha256(sid.encode()).hexdigest()[:16], state)
+
     def _account_api(self, path: str, h: dict[str, str], data: dict[str, Any]) -> Response:
         """Saved providers/comparisons/research/RFPs/conversations for a signed-in nonprofit."""
         store = self.accounts
@@ -385,6 +447,14 @@ class WebApp:
             except AccountError as e:
                 return _err(400, "bad_email", str(e))
             return _json(200, {"token": store.issue_token(aid)})
+        if path == "/api/account/sso":  # exchange a WordPress-signed token for a Truly account token
+            secret = self.settings.wp_sso_secret
+            try:
+                ident = sso.verify(str(data.get("token", "")), secret, guard=self._sso_guard)
+            except sso.SSOError as e:
+                return _err(401, "sso_failed", str(e))
+            aid = store.register_external(ident.sub, ident.role, ident.name)
+            return _json(200, {"token": store.issue_token(aid), **store.get_profile(aid)})
         auth = h.get("authorization", "")
         aid = store.verify_token(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
         if aid is None:
@@ -393,9 +463,14 @@ class WebApp:
             if path == "/api/account/list":
                 kind = data.get("kind") if data.get("kind") in KINDS else None
                 return _json(200, {"items": [{"id": i.id, "kind": i.kind, "created": i.created,
-                                              "data": i.data} for i in store.list(aid, kind)]})
+                                              "data": i.data, "labels": self._labels(i.data)}
+                                             for i in store.list(aid, kind)]})
             if path == "/api/account/delete":
                 return _json(200, {"deleted": store.delete(aid, str(data.get("item_id", "")))})
+            if path == "/api/account/profile":
+                if "profile" in data or "prefs" in data:
+                    return _json(200, store.set_profile(aid, data.get("profile"), data.get("prefs")))
+                return _json(200, store.get_profile(aid))
             if path == "/api/account/export":
                 return _json(200, store.export(aid))
             if path == "/api/account/erase":
@@ -404,9 +479,11 @@ class WebApp:
             if not isinstance(sid, str) or not SESSION_ID_RE.match(sid):
                 return _err(400, "bad_session", "Missing or malformed session.")
             if path == "/api/account/restore":
-                item = next((i for i in store.list(aid, "conversation") if i.id == data.get("item_id")), None)
+                item = next((i for i in store.list(aid) if i.id == data.get("item_id")
+                             and i.kind in ("conversation", "rfp")), None)
+                state = None if item is None else (item.data if item.kind == "conversation" else {"rfp": item.data})
                 with self.lock:
-                    ok = item is not None and self.truly.restore_state(sid, item.data)
+                    ok = state is not None and self.truly.restore_state(sid, state)
                 return _json(200 if ok else 404, {"restored": ok})
             if path == "/api/account/save":
                 kind = data.get("kind")
@@ -460,6 +537,9 @@ class WebApp:
     def _public_config(self) -> dict[str, object]:
         info = self.directory_info()
         return {"branding": self.config.branding.public(), "demo_notice": self.config.demo_notice,
+                "account": {"enabled": self.accounts is not None,
+                            "sso": bool(self.settings.wp_sso_secret), "dev": self.config.dev_accounts
+                            and self.settings.env != "production", "signin_url": self.config.signin_url},
                 "directory": {k: info[k] for k in ("providers", "categories") if k in info},
                 "privacy": ("Your messages are not stored. Truly remembers what you tell it "
                             "(service, place, budget) only in memory for this conversation, "

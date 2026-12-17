@@ -85,6 +85,7 @@ class Reply:
     extras: tuple[str, ...] = ()  # notes shown once under result cards (shared limits, disclaimer)
     sources: tuple[tuple[str, str, str], ...] = ()  # (label, url, source type) behind the answer
     table: dict[str, object] | None = None  # structured comparison for rich front-ends
+    compat: dict[str, object] | None = None  # structured compatibility assessment for rich front-ends
     rfp_ready: bool = False  # a downloadable RFP draft exists for this session
 
 

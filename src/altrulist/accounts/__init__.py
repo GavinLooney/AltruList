@@ -88,6 +88,77 @@ class AccountStore:
             self._save()
             return aid
 
+    def register_external(self, sub: str, role: str = "nonprofit", name: str = "") -> str:
+        """Account for an identity proven by WordPress (opaque id only; no email is stored)."""
+        k = "wp:" + hashlib.sha256(sub.encode()).hexdigest()
+        with self._lock:
+            for aid, a in self._db["accounts"].items():
+                if a["key"] == k:
+                    a["role"], a["name"] = role, name[:60]
+                    self._save()
+                    return aid
+            aid = "acct_" + secrets.token_urlsafe(16)
+            self._db["accounts"][aid] = {"key": k, "email": "", "created": self.clock(), "role": role,
+                                         "name": name[:60], "profile": {}, "prefs": {"save_history": False}}
+            self._db["items"][aid] = []
+            self._save()
+            return aid
+
+    # ---- organization profile and preferences ------------------------------------------------
+    PROFILE_FIELDS = {"org_name": 120, "org_type": 60, "cause": 80, "size": 20, "location": 80,
+                      "budget_range": 40, "notes": 400}
+    PREF_FIELDS = {"save_history", "share_anonymous_feedback"}
+
+    def get_profile(self, account_id: str) -> dict[str, Any]:
+        with self._lock:
+            a = self._db["accounts"].get(account_id) or {}
+            return {"profile": dict(a.get("profile", {})), "prefs": {"save_history": False, **a.get("prefs", {})},
+                    "name": a.get("name", ""), "role": a.get("role", "")}
+
+    def set_profile(self, account_id: str, profile: dict[str, Any] | None = None,
+                    prefs: dict[str, Any] | None = None) -> dict[str, Any]:
+        with self._lock:
+            a = self._db["accounts"].get(account_id)
+            if a is None:
+                raise AccountError("Unknown account.")
+            if profile is not None:
+                if not isinstance(profile, dict):
+                    raise AccountError("Invalid profile.")
+                cur = a.setdefault("profile", {})
+                for k, v in profile.items():
+                    if k not in self.PROFILE_FIELDS:
+                        raise AccountError(f"Unknown profile field: {str(k)[:30]}")
+                    s = str(v or "").strip()[: self.PROFILE_FIELDS[k]]
+                    if s:
+                        cur[k] = s
+                    else:
+                        cur.pop(k, None)
+            if prefs is not None:
+                if not isinstance(prefs, dict) or set(prefs) - self.PREF_FIELDS or not all(
+                        isinstance(v, bool) for v in prefs.values()):
+                    raise AccountError("Invalid preferences.")
+                a.setdefault("prefs", {}).update(prefs)
+            self._save()
+        return self.get_profile(account_id)
+
+    def upsert_conversation(self, account_id: str, session_hash: str, data: dict[str, Any]) -> None:
+        """Keep ONE history entry per chat session (only called when the customer opted in)."""
+        clean = _clean({**data, "session": session_hash})
+        with self._lock:
+            if account_id not in self._db["accounts"]:
+                return
+            items = self._db["items"][account_id]
+            for i in items:
+                if i["kind"] == "conversation" and i["data"].get("session") == session_hash:
+                    i["data"], i["updated"] = clean, self.clock()
+                    break
+            else:
+                if sum(1 for i in items if i["kind"] == "conversation") >= MAX_ITEMS_PER_KIND:
+                    return
+                items.append({"id": "it_" + secrets.token_urlsafe(9), "kind": "conversation",
+                              "created": self.clock(), "data": clean})
+            self._save()
+
     def issue_token(self, account_id: str) -> str:
         exp = int(self.clock() + TOKEN_TTL_S)
         body = f"{account_id}.{exp}"
@@ -143,7 +214,9 @@ class AccountStore:
             a = self._db["accounts"].get(account_id)
             if not a:
                 return {}
-            return {"account": {"id": account_id, "email": a["email"], "created": a["created"]},
+            return {"account": {"id": account_id, "email": a["email"], "created": a["created"],
+                                "role": a.get("role", ""), "name": a.get("name", "")},
+                    "profile": a.get("profile", {}), "prefs": a.get("prefs", {}),
                     "items": list(self._db["items"].get(account_id, []))}
 
     def erase(self, account_id: str) -> bool:

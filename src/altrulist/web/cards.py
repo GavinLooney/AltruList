@@ -105,6 +105,8 @@ def reply_payload(reply: Reply, *, ok: bool = True) -> dict[str, object]:
     if reply.sources:
         out["sources"] = [{"label": lbl, "url": safe_url(u), "type": t} for lbl, u, t in reply.sources
                           if safe_url(u)]
+    if reply.compat:
+        out["compat"] = reply.compat
     if reply.table:
         out["compare"] = reply.table
     if not recs:

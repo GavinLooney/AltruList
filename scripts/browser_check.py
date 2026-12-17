@@ -51,9 +51,9 @@ with sync_playwright() as p:
         page.screenshot(path=f"{shots}{label}-compare.png")
         box.fill("create an RFP")
         page.keyboard.press("Enter")
-        page.locator("#truly-widget-host >> text=Download RFP (.md)").wait_for(timeout=15000)
+        page.locator("#truly-widget-host >> text=Download .md").wait_for(timeout=15000)
         with page.expect_download() as dl:
-            page.locator("#truly-widget-host >> text=Download RFP (.md)").first.click()
+            page.locator("#truly-widget-host >> text=Download .md").first.click()
         check(f"{label}: RFP download works", dl.value.suggested_filename.endswith(".md"))
         page.screenshot(path=f"{shots}{label}-rfp.png")
         # keyboard: Escape closes the launcher panel

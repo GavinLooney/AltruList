@@ -108,8 +108,10 @@ def current_question(r: RFP) -> str:
     return f"{head}({r.step + 1} of {len(STEPS)}) {q}"
 
 
-def render(r: RFP, fmt: str = "md", today: date | None = None) -> str:
+def document(r: RFP, today: date | None = None) -> tuple[str, str, str, list[tuple[str, str]]]:
+    """(title, organization, date, [(heading, text)]) with [placeholders] for anything not answered."""
     d = (today or date.today()).strftime("%B %d, %Y")
+
     def val(k: str) -> str:
         v = r.fields.get(k, "").strip()
         if k == "evaluation" and v.lower().startswith(("use the default", "default")):
@@ -127,7 +129,30 @@ def render(r: RFP, fmt: str = "md", today: date | None = None) -> str:
         ("Proposal Submission Requirements", val("submission")),
         ("Evaluation Criteria", val("evaluation")),
     ]
-    title = f"Request for Proposals: {r.title}"
+    return f"Request for Proposals: {r.title}", org, d, sections
+
+
+FOOTER = ("Draft prepared with Truly on AltruList. Review and edit before use; this is not legal advice "
+          "and has not been sent to anyone.")
+
+
+def render_binary(r: RFP, fmt: str, today: date | None = None) -> bytes:
+    from . import exports
+    title, org, d, sections = document(r, today)
+    doc = (title, sections, [f"Issued by: {org}", f"Date: {d}", "", FOOTER])
+    return exports.make_pdf(doc) if fmt == "pdf" else exports.make_docx(doc)
+
+
+def record(r: RFP, account_id: str = "") -> dict[str, object]:
+    """Stable, versioned storage record. A future project marketplace would publish FROM this record;
+    nothing here is published, distributed or sent to any vendor (status is always 'draft')."""
+    return {"schema": 1, "status": "draft", "account_id": account_id, "title": r.title,
+            "fields": dict(r.fields), "skipped": sorted(r.skipped), "published": False,
+            "distributed_to": []}
+
+
+def render(r: RFP, fmt: str = "md", today: date | None = None) -> str:
+    title, org, d, sections = document(r, today)
     if fmt == "html":
         body = "".join(f"<h2>{html.escape(h)}</h2><p>{html.escape(t).replace(chr(10), '<br>')}</p>"
                        for h, t in sections)

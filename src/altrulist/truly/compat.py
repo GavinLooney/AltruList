@@ -92,6 +92,32 @@ class Compatibility:
         return s
 
     @property
+    def overall(self) -> tuple[str, str]:
+        """(level, plain-language label). Unknown information is never scored as a weakness."""
+        svc = self.get("services")
+        if self.count(INCOMPATIBLE):
+            return "mismatch", "Possible mismatch"
+        if svc and svc.status == CONFIRMED and self.count(CONFIRMED) >= 3:
+            return "good", "Good match on what can be checked"
+        if svc and svc.status in (CONFIRMED, POTENTIAL):
+            return "partial", "Relevant, with open questions"
+        return "unclear", "Not enough information yet"
+
+    def payload(self, badge_label: str = "") -> dict[str, object]:
+        """Structured view for the chat UI: grouped criteria with their sources."""
+        def grp(status: str) -> list[dict[str, str]]:
+            return [{"label": c.label, "detail": c.detail, "source": c.source}
+                    for c in self.criteria if c.status == status]
+        level, label = self.overall
+        ver = self.get("verification")
+        return {"name": self.name, "level": level, "label": label, "summary": self.summary,
+                "confirmed": grp(CONFIRMED), "potential": grp(POTENTIAL),
+                "incompatible": grp(INCOMPATIBLE), "unknown": grp(UNKNOWN),
+                "verification": badge_label or (ver.detail if ver else ""),
+                "note": "Unknown means nothing was found yet. It is not a negative. 'Potential' means the "
+                        "company says so but nothing independent confirms it."}
+
+    @property
     def verdict(self) -> str:
         svc = self.get("services")
         if self.count(INCOMPATIBLE):

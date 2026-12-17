@@ -14,7 +14,7 @@
   var LEVELS = ["strong", "moderate", "limited", "unverified", "insufficient", "concerns"];
   var MAX_LEN = 1000;
 
-  var state = { sid: null, busy: false, cfg: null, lastText: null, open: mode === "page" };
+  var state = { sid: null, busy: false, cfg: null, lastText: null, open: mode === "page", acct: null, compare: {} };
 
   // ---------- tiny DOM helpers ----------
   function el(tag, cls, text) {
@@ -51,7 +51,8 @@
     var t = setTimeout(function () { ctl.abort(); }, timeoutMs || 20000);
     return fetch(base + path, {
       method: payload === undefined ? "GET" : "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: state.acct ? { "Content-Type": "application/json", "Authorization": "Bearer " + state.acct.token }
+                          : { "Content-Type": "application/json" },
       body: payload === undefined ? undefined : JSON.stringify(payload),
       signal: ctl.signal, credentials: "omit"
     }).then(function (r) {
@@ -105,7 +106,9 @@
   var send = el("button", "send", "Send"); send.type = "submit";
   form.append(input, send);
   var footer = el("div", "footer", "Provider details are vendor-written unless marked. Truly can't vouch for any provider.");
-  panel.append(header, menu, demo, remembered, log, form, footer);
+  var cmpBar = el("div", "cmpbar hidden");
+  var view = el("div", "view hidden");
+  panel.append(header, menu, demo, remembered, log, cmpBar, form, footer, view);
   wrap.append(panel);
   if (mode !== "page") wrap.append(launcher);
   document.body.appendChild(host);
@@ -185,7 +188,79 @@
     up.addEventListener("click", fb(true)); down.addEventListener("click", fb(false));
     actions.append(up, down);
     card.appendChild(actions);
+    var tools = el("div", "actions tools");
+    var pick = el("label", "pick"); var cb = document.createElement("input"); cb.type = "checkbox";
+    cb.checked = !!state.compare[c.id];
+    cb.addEventListener("change", function () {
+      if (cb.checked) {
+        if (Object.keys(state.compare).length >= 4) { cb.checked = false; addNote("You can compare up to 4 providers at a time."); return; }
+        state.compare[c.id] = c.name;
+      } else delete state.compare[c.id];
+      renderCmpBar();
+    });
+    pick.append(cb, document.createTextNode(" Compare"));
+    tools.appendChild(pick);
+    if (state.acct) tools.appendChild(saveBtn("☆ Save provider", { kind: "provider", listing_id: c.id }));
+    card.appendChild(tools);
     return card;
+  }
+
+  function renderCmpBar() {
+    var ids = Object.keys(state.compare);
+    cmpBar.textContent = "";
+    if (ids.length === 0) { cmpBar.classList.add("hidden"); return; }
+    cmpBar.classList.remove("hidden");
+    cmpBar.appendChild(el("span", null, ids.length + " selected: " + ids.map(function (i) { return state.compare[i]; }).join(", ")));
+    var go = el("button", "btn primary", "Compare"); go.type = "button"; go.disabled = ids.length < 2;
+    go.addEventListener("click", function () {
+      var names = ids.map(function (i) { return state.compare[i]; });
+      state.compare = {}; renderCmpBar();
+      Array.prototype.forEach.call(log.querySelectorAll(".pick input"), function (x) { x.checked = false; });
+      ask("Compare " + names.join(" and "));
+    });
+    var clr = el("button", "linkbtn", "Clear"); clr.type = "button";
+    clr.addEventListener("click", function () {
+      state.compare = {}; renderCmpBar();
+      Array.prototype.forEach.call(log.querySelectorAll(".pick input"), function (x) { x.checked = false; });
+    });
+    cmpBar.append(go, clr);
+  }
+
+  function saveBtn(label, body) {
+    var b = el("button", "btn", label); b.type = "button";
+    b.addEventListener("click", function () {
+      b.disabled = true;
+      api("/api/account/save", Object.assign({ session_id: state.sid }, body)).then(function (r) {
+        if (r.status === 200) { b.textContent = "✓ Saved"; }
+        else { b.disabled = false; addNote((r.body && r.body.message) || "Couldn't save that."); }
+      }, function () { b.disabled = false; addNote("Couldn't reach Truly to save."); });
+    });
+    return b;
+  }
+
+  var GROUPS = [["confirmed", "✔ Confirmed matches", "ok"], ["potential", "◐ Potential matches (company's own claims)", "maybe"],
+                ["incompatible", "✖ Possible mismatches", "bad"], ["unknown", "? Not enough information (not a negative)", "unk"]];
+  function renderCompat(c) {
+    var box = el("div", "compat lvl-" + c.level);
+    var head = el("div", "compat-head");
+    head.append(el("div", "compat-name", c.name), el("span", "compat-overall", c.label));
+    box.appendChild(head);
+    box.appendChild(el("div", "compat-summary", c.summary));
+    GROUPS.forEach(function (g) {
+      var items = c[g[0]] || [];
+      if (!items.length) return;
+      var d = el("details", "cgroup " + g[2]); d.open = g[0] !== "unknown";
+      d.appendChild(el("summary", null, g[1] + " (" + items.length + ")"));
+      var ul = el("ul", "list");
+      items.forEach(function (it) {
+        var li = el("li"); li.appendChild(el("b", null, it.label + ": ")); li.appendChild(document.createTextNode(it.detail + " "));
+        li.appendChild(el("span", "src", "[" + it.source + "]")); ul.appendChild(li);
+      });
+      d.appendChild(ul); box.appendChild(d);
+    });
+    if (c.verification) box.appendChild(el("div", "compat-ver", "Verification: " + c.verification));
+    box.appendChild(el("div", "extra", c.note));
+    return box;
   }
 
   function renderCompare(t) {
@@ -234,12 +309,16 @@
   }
 
   function downloadRfp(fmt, btn) {
+    if (!btn) btn = { disabled: false };
     btn.disabled = true;
     api("/api/rfp", { session_id: state.sid, format: fmt }).then(function (r) {
       btn.disabled = false;
       if (r.status !== 200) { addNote((r.body && r.body.message) || "No RFP draft yet."); return; }
-      var types = { md: "text/markdown", html: "text/html", txt: "text/plain" };
-      var blob = new Blob([r.body.content], { type: (types[fmt] || "text/plain") + ";charset=utf-8" });
+      var types = { md: "text/markdown", html: "text/html", txt: "text/plain", pdf: "application/pdf",
+                    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
+      var part = r.body.content;
+      if (r.body.encoding === "base64") { var bin = atob(part), u8 = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); part = u8; }
+      var blob = new Blob([part], { type: (types[fmt] || "text/plain") + (r.body.encoding ? "" : ";charset=utf-8") });
       var a = document.createElement("a");
       a.href = URL.createObjectURL(blob); a.download = r.body.filename || "AltruList-RFP." + fmt;
       root.appendChild(a); a.click(); a.remove();
@@ -251,7 +330,14 @@
     addBubble("bot", function (b) {
       if (r.text) { var p = el("div", "text"); richText(p, r.text); b.appendChild(p); }
       if (r.cards && r.cards.length) { var cs = el("div", "cards"); r.cards.forEach(function (c) { cs.appendChild(renderCard(c)); }); b.appendChild(cs); }
+      if (r.compat) b.appendChild(renderCompat(r.compat));
       if (r.compare) b.appendChild(renderCompare(r.compare));
+      if (state.acct && (r.compare || r.compat || r.kind === "research" || r.kind === "credibility")) {
+        var sa = el("div", "actions");
+        sa.appendChild(saveBtn(r.compare ? "☆ Save comparison" : "☆ Save research",
+                               { kind: r.compare ? "comparison" : "research" }));
+        b.appendChild(sa);
+      }
       if (r.body) {
         var d = el("details", "body"); d.appendChild(el("summary", null, r.kind === "explain" ? "Ranking explanation" : "Full profile text"));
         var p2 = el("div", "text mono"); richText(p2, r.body); d.appendChild(p2);
@@ -261,8 +347,11 @@
       (r.extras || []).forEach(function (t) { var n = el("div", "extra"); richText(n, t); b.appendChild(n); });
       if (r.rfp && r.rfp.formats) {
         var ra = el("div", "actions");
+        var pv = el("button", "btn primary", "Preview & edit"); pv.type = "button";
+        pv.addEventListener("click", rfpView); ra.appendChild(pv);
+        if (state.acct) ra.appendChild(saveBtn("☆ Save draft", { kind: "rfp" }));
         r.rfp.formats.forEach(function (f) {
-          var bt = el("button", "btn", "Download RFP (." + f + ")"); bt.type = "button";
+          var bt = el("button", "btn", "Download ." + f); bt.type = "button";
           bt.addEventListener("click", function () { downloadRfp(f, bt); });
           ra.appendChild(bt);
         });
@@ -310,6 +399,7 @@
     startSession().then(function (s) {
       t.remove();
       addBubble("bot", function (b) { b.appendChild(el("div", "text", s.welcome)); });
+      if (state.acct) addNote("Signed in" + (state.acct.name ? " as " + state.acct.name : "") + ". You can save providers, comparisons, research and RFPs.");
       var sug = (s.suggestions && s.suggestions.length) ? s.suggestions : (state.cfg && state.cfg.branding.suggestions) || [];
       renderQuick(sug);
     }).catch(function (e) {
@@ -359,19 +449,190 @@
     done.then(function () { begin(); addNote("Your conversation was deleted from Truly's memory."); });
   }
 
+  // ---------- account views ----------
+  function showView(titleText, build) {
+    view.textContent = "";
+    var bar = el("div", "view-bar");
+    var back = el("button", "btn", "← Back to chat"); back.type = "button";
+    back.addEventListener("click", function () { view.classList.add("hidden"); });
+    bar.append(back, el("div", "view-title", titleText));
+    var body = el("div", "view-body");
+    view.append(bar, body); view.classList.remove("hidden");
+    build(body);
+  }
+  function field(parent, labelText, input) {
+    var l = el("label", "fld"); l.appendChild(el("span", null, labelText)); l.appendChild(input); parent.appendChild(l); return input;
+  }
+  function note(parent, text, cls) { var n = el("div", cls || "view-note", text); parent.appendChild(n); return n; }
+
+  var KIND_LABEL = { provider: "Saved providers", comparison: "Saved comparisons", research: "Saved research", rfp: "Saved RFPs", conversation: "Conversations" };
+  function savedView(kind) {
+    showView("My saved items", function (body) {
+      var tabs = el("div", "tabs");
+      Object.keys(KIND_LABEL).forEach(function (k) {
+        var tb = el("button", "tab" + (k === kind ? " on" : ""), KIND_LABEL[k]); tb.type = "button";
+        tb.addEventListener("click", function () { savedView(k); });
+        tabs.appendChild(tb);
+      });
+      body.appendChild(tabs);
+      var holder = el("div", "items"); body.appendChild(holder);
+      api("/api/account/list", { kind: kind }).then(function (r) {
+        var items = (r.body && r.body.items) || [];
+        if (!items.length) { note(holder, "Nothing saved here yet."); return; }
+        items.forEach(function (it) {
+          var row = el("div", "item");
+          var names = (it.labels && it.labels.providers || []).map(function (p) { return p.name; });
+          var d = it.data || {};
+          var title = kind === "rfp" ? (d.title || "RFP draft") : kind === "conversation" ? (d.needs_text || "Conversation") : (names.join(" vs ") || "Saved item");
+          row.appendChild(el("div", "item-title", title));
+          var when = new Date((it.created || 0) * 1000);
+          row.appendChild(el("div", "item-meta", when.toLocaleDateString() + (names.length && kind !== "provider" && kind !== "comparison" ? " · " + names.slice(0, 3).join(", ") : "")));
+          if (it.labels && it.labels.removed) row.appendChild(el("div", "item-meta warn", "Some saved providers are no longer in the directory."));
+          var acts = el("div", "actions");
+          (it.labels && it.labels.providers || []).slice(0, kind === "provider" ? 1 : 0).forEach(function (p) { var a = link("View listing", p.url, "btn"); if (a) acts.appendChild(a); });
+          if (kind === "provider" && names[0]) { var ask1 = el("button", "btn", "Ask Truly"); ask1.type = "button"; ask1.addEventListener("click", function () { view.classList.add("hidden"); ask("Tell me about " + names[0]); }); acts.appendChild(ask1); }
+          if (kind === "comparison" && names.length > 1) { var cmp = el("button", "btn", "Compare again"); cmp.type = "button"; cmp.addEventListener("click", function () { view.classList.add("hidden"); ask("Compare " + names.join(" and ")); }); acts.appendChild(cmp); }
+          if (kind === "research" && names[0]) { var rs = el("button", "btn", "Research again"); rs.type = "button"; rs.addEventListener("click", function () { view.classList.add("hidden"); ask("What can you tell me about " + names[0] + "?"); }); acts.appendChild(rs); }
+          if (kind === "conversation" || kind === "rfp") {
+            var op = el("button", "btn primary", kind === "rfp" ? "Reopen & edit" : "Continue"); op.type = "button";
+            op.addEventListener("click", function () {
+              var done = state.sid ? Promise.resolve() : startSession();
+              done.then(function () { return api("/api/account/restore", { item_id: it.id, session_id: state.sid }); }).then(function (rr) {
+                view.classList.add("hidden");
+                if (rr.status !== 200) { addNote("Couldn't reopen that."); return; }
+                addNote(kind === "rfp" ? "Your RFP draft is back. Say “show my RFP”, or open the editor below." : "Picked up where you left off.");
+                if (kind === "rfp") { var a = el("div", "actions"); var b2 = el("button", "btn primary", "Preview & edit"); b2.type = "button"; b2.addEventListener("click", rfpView); a.appendChild(b2); log.appendChild(a); scrollDown(); }
+                else api("/api/chat", { session_id: state.sid, message: "What do you remember about my needs?" }).then(function (x) { if (x.status === 200) renderReply(x.body); });
+              });
+            });
+            acts.appendChild(op);
+          }
+          var del = el("button", "btn danger", "Delete"); del.type = "button";
+          del.addEventListener("click", function () { api("/api/account/delete", { item_id: it.id }).then(function () { row.remove(); }); });
+          acts.appendChild(del); row.appendChild(acts); holder.appendChild(row);
+        });
+      });
+    });
+  }
+
+  function profileView() {
+    showView("Organization profile & preferences", function (body) {
+      api("/api/account/profile", {}).then(function (r) {
+        var p = (r.body && r.body.profile) || {}, pr = (r.body && r.body.prefs) || {};
+        note(body, "Optional. This helps Truly tailor suggestions. It is private to your account and never shown to vendors or other organizations.");
+        var f = {};
+        [["org_name", "Organization name"], ["org_type", "Type of organization (e.g. food bank)"], ["cause", "Main cause"],
+         ["size", "Size (small / medium / large)"], ["location", "Location"], ["budget_range", "Typical project budget"]].forEach(function (x) {
+          var i = document.createElement("input"); i.type = "text"; i.maxLength = 120; i.value = p[x[0]] || ""; f[x[0]] = field(body, x[1], i);
+        });
+        var notes = document.createElement("textarea"); notes.rows = 3; notes.maxLength = 400; notes.value = p.notes || ""; field(body, "Anything else Truly should know", notes);
+        var hl = el("label", "check"); var hc = document.createElement("input"); hc.type = "checkbox"; hc.checked = !!pr.save_history;
+        hl.append(hc, document.createTextNode(" Save my conversation history to my account (off by default)")); body.appendChild(hl);
+        var msg = el("div", "view-note"); 
+        var save = el("button", "btn primary", "Save"); save.type = "button";
+        save.addEventListener("click", function () {
+          var prof = { notes: notes.value }; Object.keys(f).forEach(function (k) { prof[k] = f[k].value; });
+          api("/api/account/profile", { profile: prof, prefs: { save_history: hc.checked } }).then(function (rr) {
+            msg.textContent = rr.status === 200 ? "Saved." : ((rr.body && rr.body.message) || "Couldn't save."); state.acct.prefs = (rr.body && rr.body.prefs) || state.acct.prefs;
+          });
+        });
+        body.append(save, msg);
+      });
+    });
+  }
+
+  function dataView() {
+    showView("My data", function (body) {
+      note(body, "You can download everything Truly has saved for your account, or delete it. Deleting is permanent.");
+      var ex = el("button", "btn", "Download my data (JSON)"); ex.type = "button";
+      ex.addEventListener("click", function () {
+        api("/api/account/export", {}).then(function (r) {
+          var blob = new Blob([JSON.stringify(r.body, null, 2)], { type: "application/json" });
+          var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "AltruList-Truly-my-data.json";
+          root.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+        });
+      });
+      var del = el("button", "btn danger", "Delete my Truly account data"); del.type = "button";
+      var msg = el("div", "view-note");
+      del.addEventListener("click", function () {
+        if (del.dataset.armed !== "1") { del.dataset.armed = "1"; del.textContent = "Click again to permanently delete"; return; }
+        api("/api/account/erase", {}).then(function () { state.acct = null; buildMenu(); view.classList.add("hidden"); addNote("Your Truly account data was deleted."); });
+      });
+      body.append(ex, del, msg);
+    });
+  }
+
+  function rfpView() {
+    api("/api/rfp/get", { session_id: state.sid }).then(function (r) {
+      if (r.status !== 200) { addNote((r.body && r.body.message) || "No RFP draft yet."); return; }
+      showView("RFP preview & editor", function (body) {
+        note(body, "Edit any section. This is your draft: Truly does not send or publish it. Placeholders in [brackets] show what is still missing.");
+        var inputs = {};
+        r.body.steps.forEach(function (s) {
+          var ta = document.createElement("textarea"); ta.rows = 3; ta.maxLength = 1500; ta.value = r.body.fields[s.key] || ""; inputs[s.key] = field(body, s.label, ta);
+        });
+        var msg = el("div", "view-note");
+        var save = el("button", "btn primary", "Save changes"); save.type = "button";
+        save.addEventListener("click", function () {
+          var f = {}; Object.keys(inputs).forEach(function (k) { f[k] = inputs[k].value; });
+          api("/api/rfp/update", { session_id: state.sid, fields: f }).then(function (rr) { msg.textContent = rr.status === 200 ? "Saved to this conversation." : "Couldn't save."; });
+        });
+        var acts = el("div", "actions"); acts.appendChild(save);
+        if (state.acct) acts.appendChild(saveBtn("☆ Save to my account", { kind: "rfp" }));
+        ["docx", "pdf", "md", "html", "txt"].forEach(function (f) {
+          var b = el("button", "btn", "Download " + ({ docx: "Word", pdf: "PDF", md: "Markdown", html: "HTML", txt: "Text" })[f]); b.type = "button";
+          b.addEventListener("click", function () {
+            var f2 = {}; Object.keys(inputs).forEach(function (k) { f2[k] = inputs[k].value; });
+            api("/api/rfp/update", { session_id: state.sid, fields: f2 }).then(function () { downloadRfp(f, b); });
+          });
+          acts.appendChild(b);
+        });
+        body.append(acts, msg);
+      });
+    });
+  }
+
+  // ---------- sign-in (existing WordPress login; no separate Truly password) ----------
+  function buildMenu() {
+    menu.textContent = "";
+    menuItem("New conversation", deleteConversation);
+    menuItem("Forget what I've told Truly", resetMemory);
+    menuItem("Delete this conversation", deleteConversation);
+    var acc = state.cfg && state.cfg.account;
+    if (state.acct) {
+      menuItem("My saved items", function () { savedView("provider"); });
+      menuItem("Save this conversation", function () {
+        api("/api/account/save", { kind: "conversation", session_id: state.sid }).then(function (r) { addNote(r.status === 200 ? "Conversation saved to your account." : "Couldn't save the conversation."); });
+      });
+      menuItem("Organization profile & preferences", profileView);
+      menuItem("My data (export / delete)", dataView);
+    } else if (acc && acc.enabled && acc.signin_url) {
+      menuItem("Sign in to save your work", function () { var a = safeHref(acc.signin_url); if (a) window.open(a, "_blank", "noopener"); });
+    }
+    menuItem("Privacy information", function () {
+      var txt = (state.cfg && state.cfg.privacy) || "";
+      addBubble("bot", function (b) { b.appendChild(el("div", "text", txt)); });
+    });
+  }
+  function signIn() {
+    var acc = state.cfg && state.cfg.account;
+    if (!acc || !acc.enabled) return Promise.resolve();
+    var tok = script && script.dataset.wpToken, dev = script && script.dataset.devEmail;
+    var p = tok && acc.sso ? api("/api/account/sso", { token: tok }) : (dev && acc.dev ? api("/api/account/register", { email: dev }) : null);
+    if (!p) return Promise.resolve();
+    return p.then(function (r) {
+      if (r.status !== 200) return;
+      state.acct = { token: r.body.token, prefs: r.body.prefs || {}, name: r.body.name || "" };
+      if (script) script.removeAttribute("data-wp-token");  // single-use token: don't leave it in the page
+    }, function () {});
+  }
+
   // ---------- menu / open-close ----------
   function menuItem(label, fn) {
     var b = el("button", "menu-item", label); b.type = "button"; b.setAttribute("role", "menuitem");
     b.addEventListener("click", function () { menu.classList.add("hidden"); fn(); });
     menu.appendChild(b);
   }
-  menuItem("New conversation", deleteConversation);
-  menuItem("Forget what I've told Truly", resetMemory);
-  menuItem("Delete this conversation", deleteConversation);
-  menuItem("Privacy information", function () {
-    var txt = (state.cfg && state.cfg.privacy) || "";
-    addBubble("bot", function (b) { b.appendChild(el("div", "text", txt)); });
-  });
   menuBtn.addEventListener("click", function () { menu.classList.toggle("hidden"); });
 
   function setOpen(v) {
@@ -412,6 +673,7 @@
     state.cfg = r.body; applyBranding(r.body.branding);
     if (r.body.demo_notice) { demo.textContent = r.body.demo_notice; demo.classList.remove("hidden"); }
   }, function () { /* the first message will surface a connection error with a retry */ })
+  .then(signIn).then(function () { buildMenu(); })
   .then(function () {
     if (mode === "page" || (script && script.dataset.open === "true")) setOpen(true);
   });

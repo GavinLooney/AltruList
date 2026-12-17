@@ -152,7 +152,7 @@ def build_app(*, cache_path: Path | None, live: bool, branding_file: str | None,
             "details come straight from the AltruList directory." if ai_note.startswith("REAL") else None)
     config = WebConfig(allowed_origins=allowed_origins, admin_token=admin_token or env("ALTRULIST_ADMIN_TOKEN", ""),
                        branding=Branding.load(branding_file), admin_remote=on("ALTRULIST_ADMIN_REMOTE"),
-                       trust_proxy=on("ALTRULIST_TRUST_PROXY"),
+                       trust_proxy=on("ALTRULIST_TRUST_PROXY"), signin_url=env("ALTRULIST_SIGNIN_URL", ""),
                        admin_allowed_ips=tuple(x.strip() for x in env("ALTRULIST_ADMIN_ALLOWED_IPS", "").split(",") if x.strip()))
     ledger, audit = ChangeLedger(), AuditLog()
     processor = ChangeProcessor(cache, loaded.snapshot, ledger, audit, None)

@@ -270,3 +270,43 @@ def test_badge_requires_human_approved_cited_findings_and_advantage_is_bounded(f
     assert {r.listing.id for r in boosted} == set(base) or 302 in {r.listing.id for r in boosted}
     cov_rec = next((r for r in boosted if r.listing.id == 302), None)
     assert cov_rec is None or any("Evidence reviewed" in x for x in cov_rec.reasons)
+
+
+# ---- exports and editing --------------------------------------------------------------------
+def _rfp_with_text(text="A & B <script>alert(1)</script> (parens) \\ back"):
+    from altrulist.truly import rfp as rfpmod
+    r = rfpmod.RFP(fields={"org_name": "Helping Hands", "objectives": text}, title="Grant writing services")
+    return rfpmod, r
+
+
+def test_docx_export_is_valid_and_escaped():
+    import io
+    import zipfile
+    from xml.dom import minidom
+    rfpmod, r = _rfp_with_text()
+    data = rfpmod.render_binary(r, "docx")
+    z = zipfile.ZipFile(io.BytesIO(data))
+    assert {"[Content_Types].xml", "word/document.xml", "_rels/.rels"} <= set(z.namelist())
+    for n in z.namelist():
+        minidom.parseString(z.read(n))  # well-formed XML everywhere
+    doc = z.read("word/document.xml").decode()
+    assert "<script>" not in doc and "&lt;script&gt;" in doc and "Helping Hands" in doc
+
+
+def test_pdf_export_structure_and_xref_offsets():
+    import re
+    rfpmod, r = _rfp_with_text("x " * 3000)  # forces multiple pages
+    data = rfpmod.render_binary(r, "pdf")
+    assert data.startswith(b"%PDF-1.4") and data.rstrip().endswith(b"%%EOF")
+    start = int(re.search(rb"startxref\n(\d+)", data).group(1))
+    assert data[start:start + 4] == b"xref"
+    offs = re.findall(rb"(\d{10}) 00000 n", data)
+    for i, o in enumerate(offs, 1):
+        assert data[int(o):].startswith(f"{i} 0 obj".encode())
+    assert data.count(b"/Type /Page ") >= 2 and b"Helping Hands" in data
+
+
+def test_rfp_record_is_draft_only():
+    rfpmod, r = _rfp_with_text()
+    rec = rfpmod.record(r, "acct_1")
+    assert rec["status"] == "draft" and rec["published"] is False and rec["distributed_to"] == []
